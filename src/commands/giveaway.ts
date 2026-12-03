@@ -23,19 +23,15 @@ export async function execute(
       return;
     }
 
+    // Channel-point giveaways are entered by redeeming the reward, not through chat,
+    // so stay silent rather than suggest a chat command does anything.
+    if (giveaway.type === 'redeem') return;
+
     const { perUser } = await listEntries(giveaway.id);
     const entered = perUser.some((p) => p.userId === userId);
     const prizePart = giveaway.prize ? `${giveaway.prize} | ` : '';
     const entrants = perUser.length;
     const pausedNote = giveaway.status === 'paused' ? ' (entries paused)' : '';
-
-    if (giveaway.type === 'redeem') {
-      await ctx.say(
-        `${prizePart}${entrants} entered${pausedNote} — redeem the channel-point reward to enter! ${entered ? "You're in." : "You're not in yet."}`,
-        messageId
-      );
-      return;
-    }
 
     await ctx.say(
       `${prizePart}${entrants} entered${pausedNote}. ${entered ? "You're in, good luck!" : 'Type !enter to join!'}`,

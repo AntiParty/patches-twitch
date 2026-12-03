@@ -5,6 +5,7 @@ import type { GiveawayEntrant } from '@/types/giveaway'
 import {
   avatarInitial,
   buildReelCards,
+  eligibleEntryTotal,
   giveawayWinChance,
   reelLandingOffset,
   shouldLoadReelAvatar,
@@ -48,6 +49,7 @@ export function GiveawayReveal({
     () => buildReelCards(entrants, winner, REEL_LEAD_IN_CARDS, REEL_TRAILING_CARDS),
     [entrants, winner],
   )
+  const eligibleTotal = useMemo(() => eligibleEntryTotal(entrants), [entrants])
   const winnerIndex = Math.max(0, reelCards.findIndex((card) => card.isWinner))
   const winnerChance = giveawayWinChance(entrants, winner)
   const landingOffset = reelLandingOffset(
@@ -187,7 +189,7 @@ export function GiveawayReveal({
             </motion.div>
           ) : (
             <div className={styles.reelCount}>
-              <strong>{total.toLocaleString()}</strong>
+              <strong>{eligibleTotal.toLocaleString()}</strong>
               <span>eligible entries</span>
             </div>
           )}
@@ -198,10 +200,10 @@ export function GiveawayReveal({
             <>
               Entry <b>#{slot.toLocaleString()}</b> of {total.toLocaleString()}
             </>
-          ) : entrants.length < total ? (
-            `${reelCards.length} representative cards · all ${total.toLocaleString()} entries were eligible`
+          ) : eligibleTotal > reelCards.length ? (
+            `${reelCards.length} representative cards · all ${eligibleTotal.toLocaleString()} eligible entries were in the draw`
           ) : (
-            `${total.toLocaleString()} entries in the reel`
+            `${eligibleTotal.toLocaleString()} entries in the reel`
           )}
         </div>
 

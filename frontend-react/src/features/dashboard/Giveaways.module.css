@@ -64,15 +64,14 @@
 .stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 20px;
-  margin-bottom: 18px;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .stat {
   min-width: 0;
-  padding: 14px 16px;
-  border-radius: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--bg-card) 88%, white 2%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
@@ -90,7 +89,7 @@
   display: block;
   margin-top: 4px;
   overflow: hidden;
-  font-size: clamp(20px, 3vw, 30px);
+  font-size: clamp(18px, 2vw, 22px);
   font-weight: 850;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
@@ -112,7 +111,7 @@
 
 .tableViewport {
   max-height: max(360px, calc(100vh - 340px));
-  margin-top: 14px;
+  margin-top: 8px;
   overflow: auto;
   border-radius: 12px;
   box-shadow: inset 0 0 0 1px var(--border);
@@ -161,9 +160,106 @@
   background: var(--bg-card);
 }
 
-.tableViewport td:last-child,
-.tableViewport th:last-child {
+.tableViewport table td {
+  padding-block: 6px;
+}
+
+.entrantsBody {
+  margin-top: 12px;
+}
+
+.rank {
+  color: var(--text-muted);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.viewerCell {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.viewerName {
+  overflow-wrap: anywhere;
+}
+
+.wonPill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--success, #22c55e);
+  background: rgba(34, 197, 94, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.28);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.dim {
+  color: var(--text-muted);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.colorInput {
+  width: 44px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.colorValue {
+  color: var(--text-muted);
+  font-family: monospace;
+}
+
+.winnerLabel {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.poolNote {
+  margin: 8px 0 0;
+  color: var(--warning, #eab308);
+  font-size: 12px;
+}
+
+.previewBlock {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+}
+
+.previewBlock strong {
+  font-size: 13px;
+}
+
+.previewBlock p {
+  margin: 4px 0 10px;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .removeEntryForm p {
@@ -200,6 +296,10 @@
   gap: 8px;
 }
 
+.secondaryActions > button {
+  white-space: nowrap;
+}
+
 .dangerZone {
   margin-top: 8px;
   padding-top: 14px;
@@ -228,6 +328,7 @@
 .winnerList {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 16px;
 }
@@ -283,10 +384,6 @@
 }
 
 @media (max-width: 620px) {
-  .stats {
-    grid-template-columns: 1fr;
-  }
-
   .secondaryActions {
     grid-template-columns: 1fr;
   }

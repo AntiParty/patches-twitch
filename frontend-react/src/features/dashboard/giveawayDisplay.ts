@@ -69,6 +69,31 @@ export function giveawayWinChance(entrants: GiveawayEntrant[], winner: string): 
   return Math.round((winnerEntries / totalEntries) * 1000) / 10
 }
 
+export function eligibleEntryTotal(entrants: GiveawayEntrant[]): number {
+  return entrants.reduce((total, entrant) => total + Math.max(0, Math.floor(entrant.count)), 0)
+}
+
+/**
+ * Chance (as a percentage) that an entrant wins the next draw, given the total
+ * entries in the still-eligible pool. Returns null when the entrant cannot win
+ * (excluded, no entries, or an empty pool).
+ */
+export function entrantChance(
+  entrant: GiveawayEntrant,
+  eligibleTotal: number,
+  excluded = false,
+): number | null {
+  const count = Math.max(0, Math.floor(entrant.count))
+  if (excluded || count === 0 || eligibleTotal <= 0) return null
+  return (count / eligibleTotal) * 100
+}
+
+export function formatEntrantChance(chance: number | null): string {
+  if (chance === null) return '—'
+  if (chance > 0 && chance < 0.1) return '<0.1%'
+  return `${(Math.round(chance * 10) / 10).toFixed(1)}%`
+}
+
 export function buildWheelSegments(
   entrants: GiveawayEntrant[],
   winner: string,

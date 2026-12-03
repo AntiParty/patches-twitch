@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import {
   buildWheelSegments,
+  entrantChance,
+  eligibleEntryTotal,
+  formatEntrantChance,
   giveawayWinChance,
   filterGiveawayEntrants,
   randomSpinTurns,
@@ -125,5 +128,36 @@ describe('filterGiveawayEntrants', () => {
 
   test('returns every entrant for an empty search', () => {
     expect(filterGiveawayEntrants(entrants, '  ')).toEqual(entrants)
+  })
+})
+
+describe('entrantChance', () => {
+  const alpha = { userId: 'alpha', username: 'Alpha', count: 3 }
+  const bravo = { userId: 'bravo', username: 'Bravo', count: 1 }
+
+  test('divides the entrant count by the eligible total', () => {
+    const total = eligibleEntryTotal([alpha, bravo])
+    expect(total).toBe(4)
+    expect(entrantChance(alpha, total)).toBe(75)
+    expect(entrantChance(bravo, total)).toBe(25)
+  })
+
+  test('returns null for excluded winners, empty pools and zero entries', () => {
+    expect(entrantChance(alpha, 4, true)).toBeNull()
+    expect(entrantChance(alpha, 0)).toBeNull()
+    expect(entrantChance({ ...alpha, count: 0 }, 4)).toBeNull()
+  })
+})
+
+describe('formatEntrantChance', () => {
+  test('shows one decimal place', () => {
+    expect(formatEntrantChance(75)).toBe('75.0%')
+    expect(formatEntrantChance(100 / 3)).toBe('33.3%')
+  })
+
+  test('uses <0.1% for tiny non-zero values and a dash when excluded', () => {
+    expect(formatEntrantChance(0.04)).toBe('<0.1%')
+    expect(formatEntrantChance(0.1)).toBe('0.1%')
+    expect(formatEntrantChance(null)).toBe('—')
   })
 })

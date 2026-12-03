@@ -1,7 +1,8 @@
 /*
- * Giveaways tab. Streamer creates a giveaway (chat/ticket type in Phase 1,
- * channel-point redeem added in Phase 2), watches entrants come in, and draws
- * a winner — announced in chat by the backend. Viewers enter with !enter.
+ * Giveaways tab. Streamer starts a giveaway (chat: viewers type !enter;
+ * channel points: viewers redeem a reward), watches entrants and their live
+ * odds, and draws winners — announced in chat by the backend. The active view
+ * is a two-column workspace: the entrants list on the left, controls on the right.
  */
 import { useEffect, useState, type FormEvent } from 'react'
 import { AnimatePresence } from 'motion/react'
@@ -23,7 +24,12 @@ import { ApiError } from '@/api/errors'
 import { giveawaysApi } from '@/api/giveaways'
 import type { GiveawayEntrant } from '@/types/giveaway'
 import { GiveawayReveal } from './GiveawayReveal'
-import { filterGiveawayEntrants } from './giveawayDisplay'
+import {
+  eligibleEntryTotal,
+  entrantChance,
+  filterGiveawayEntrants,
+  formatEntrantChance,
+} from './giveawayDisplay'
 import { canShowGiveawayRollPreview, createGiveawayRollPreview } from './giveawayPreview'
 import styles from './Giveaways.module.css'
 
@@ -116,6 +122,9 @@ export function Giveaways() {
   const target = giveaway?.targetWinnerCount ?? 0
   const eligiblePool = perUser.filter((p) => !wonUserIds.has(p.userId))
   const visibleEntrants = filterGiveawayEntrants(perUser, entrantSearch)
+  const eligibleTotal = eligibleEntryTotal(eligiblePool)
+  // Rank is the position in the full (entries desc) list, stable while searching.
+  const rankByUserId = new Map(perUser.map((p, i) => [p.userId, i + 1]))
   // 0 = unlimited (chat); N>0 = fixed target (channel points).
   const canDrawMore = eligiblePool.length > 0 && (target === 0 || winners.length < target)
   // Chat giveaways must close entries before spinning; channel points can spin from the live pool.
@@ -208,7 +217,7 @@ export function Giveaways() {
       await announce.mutateAsync()
       toast.success(`Winner: @${winner.username} (entry #${winner.slot} of ${winner.total})`)
     } catch {
-      toast.error(`@${winner.username} won, but the chat announcement failed. Use “Announce winner” to retry.`)
+      toast.error(`@${winner.username} won, but the chat announcement failed. Use “Announce” to retry.`)
     }
   }
 
@@ -343,11 +352,44 @@ export function Giveaways() {
   }
 
   const entrantColumns: Column<GiveawayEntrant>[] = [
-    { key: 'username', header: 'Viewer', accessor: (r) => r.username },
-    { key: 'count', header: 'Entries', align: 'right', accessor: (r) => r.count },
+    {
+      key: 'rank',
+      header: '#',
+      width: 1,
+      render: (entrant) => <span className={styles.rank}>{rankByUserId.get(entrant.userId)}</span>,
+    },
+    {
+      key: 'username',
+      header: 'Viewer',
+      render: (entrant) => (
+        <span className={styles.viewerCell}>
+          <span className={styles.viewerName}>{entrant.username}</span>
+          {wonUserIds.has(entrant.userId) && <span className={styles.wonPill}>Won</span>}
+        </span>
+      ),
+    },
+    {
+      key: 'count',
+      header: 'Entries',
+      align: 'right',
+      render: (entrant) => <span className={styles.num}>{entrant.count.toLocaleString()}</span>,
+    },
+    {
+      key: 'chance',
+      header: 'Chance',
+      align: 'right',
+      render: (entrant) => {
+        const won = wonUserIds.has(entrant.userId)
+        return (
+          <span className={`${styles.num} ${won ? styles.dim : ''}`}>
+            {formatEntrantChance(entrantChance(entrant, eligibleTotal, won))}
+          </span>
+        )
+      },
+    },
     {
       key: 'actions',
-      header: 'Actions',
+      header: <span className={styles.srOnly}>Actions</span>,
       align: 'right',
       width: 1,
       render: (entrant) => (
@@ -358,10 +400,9 @@ export function Giveaways() {
           loading={removeEntrant.isPending && removeEntrant.variables?.userId === entrant.userId}
           disabled={removeEntrant.isPending}
           onClick={() => openRemoveEntrant(entrant)}
-          aria-label={`Remove ${entrant.username} from giveaway`}
-        >
-          Remove
-        </Button>
+          aria-label={`Remove entries for ${entrant.username}`}
+          title="Remove entries"
+        />
       ),
     },
   ]
@@ -509,241 +550,238 @@ export function Giveaways() {
           </form>
         </Card>
       ) : (
-        <Card>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
-            <div>
-              <div className="card-title" style={{ fontWeight: 800 }}>
-                {giveaway.prize || 'Giveaway'}
-              </div>
-              <div style={{ color: 'var(--text-muted, #888)', marginTop: 4 }}>
-                {giveaway.status === 'paused' && <strong style={{ color: 'var(--warning, #eab308)' }}>Paused. </strong>}
-                {giveaway.status === 'locked' && <strong style={{ color: 'var(--text, #ddd)' }}>Entries closed. </strong>}
-                {giveaway.type === 'ticket'
-                  ? 'Viewers type !enter (one entry per person).'
-                  : `Viewers redeem the channel-point reward.${target > 1 ? ` ${target} winners.` : ''}`}
-                {' '}{perUser.length} entered.
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <Button variant="ghost" icon="fas fa-pen" onClick={() => (editing ? setEditing(false) : openEdit())}>
-                {editing ? 'Cancel edit' : 'Edit'}
-              </Button>
-              {(giveaway.status === 'open' || giveaway.status === 'paused') && (
-                <Button
-                  variant="ghost"
-                  icon={giveaway.status === 'paused' ? 'fas fa-play' : 'fas fa-pause'}
-                  loading={pause.isPending || resume.isPending}
-                  onClick={handlePauseToggle}
-                >
-                  {giveaway.status === 'paused' ? 'Resume' : 'Pause'}
-                </Button>
-              )}
-              {giveaway.type === 'ticket' && (giveaway.status === 'open' || giveaway.status === 'paused') && (
-                <Button icon="fas fa-lock" loading={lock.isPending} onClick={handleLock} disabled={perUser.length === 0}>
-                  Close Entries
-                </Button>
-              )}
-              {canSpin && (
-                <Button icon="fas fa-circle-notch" loading={draw.isPending} onClick={handleDraw}>
-                  {winners.length === 0
-                    ? 'Draw winner'
-                    : target > 0
-                      ? `Draw next (${winners.length + 1} of ${target})`
-                      : 'Draw again'}
-                </Button>
-              )}
-              {winners.length > 0 && (
-                <Button variant="ghost" icon="fas fa-rotate" loading={redraw.isPending} onClick={handleRedraw}>Redraw last</Button>
-              )}
-              {winners.length > 0 && (
-                <Button variant="ghost" icon="fas fa-bullhorn" loading={announce.isPending} onClick={handleAnnounceWinner}>
-                  Announce winner
-                </Button>
-              )}
-              {giveaway.type === 'redeem' && winners.length > 0 && (
-                <Button icon="fas fa-check" loading={reset.isPending} onClick={handleConfirmClear}>
-                  Confirm winner & start next round
-                </Button>
-              )}
-              <Button variant="danger" icon="fas fa-xmark" loading={close.isPending || redeemClose.isPending} onClick={handleClose}>
-                {giveaway.type === 'redeem' ? 'End & remove reward' : 'End Giveaway'}
-              </Button>
-            </div>
-          </div>
-
-          <div className={styles.stats}>
-            <div className={styles.stat}>
-              <span className={styles.statLabel}>Viewers</span>
-              <strong className={styles.statValue}>{perUser.length.toLocaleString()}</strong>
-            </div>
-            <div className={styles.stat}>
-              <span className={styles.statLabel}>Entries</span>
-              <strong className={styles.statValue}>{totalEntries.toLocaleString()}</strong>
-            </div>
-            <div className={styles.stat}>
-              <span className={styles.statLabel}>Winners</span>
-              <strong className={styles.statValue}>
-                {winners.length.toLocaleString()}
-                {target > 0 ? ` / ${target.toLocaleString()}` : ''}
-              </strong>
-            </div>
-          </div>
-
-          {editing && (
-            <form
-              onSubmit={handleSaveEdit}
-              style={{
-                marginTop: 16,
-                padding: 16,
-                borderRadius: 10,
-                border: '1px solid var(--border, #33302f)',
-              }}
-            >
-              <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-                <Field label={giveaway.type === 'redeem' ? 'Reward name / prize' : 'Prize'}>
-                  <Input value={editPrize} maxLength={giveaway.type === 'redeem' ? 45 : 120} required onChange={(e) => setEditPrize(e.target.value)} />
-                </Field>
-                {giveaway.type === 'redeem' && (
-                  <>
-                    <Field label="Point cost per entry">
-                      <Input type="number" min={1} max={1000000} value={editCost} required onChange={(e) => setEditCost(Number(e.target.value))} />
-                    </Field>
-                    <Field
-                      label="Number of winners"
-                      hint={winners.length > 0 ? `Can't go below the ${winners.length} already drawn.` : 'Spin this many winners from the pool.'}
-                    >
-                      <Input
-                        type="number"
-                        min={Math.max(1, winners.length)}
-                        max={50}
-                        value={editWinnerCount}
-                        required
-                        onChange={(e) => setEditWinnerCount(Number(e.target.value))}
-                      />
-                    </Field>
-                    <Field label="Button color" hint="Leave untouched to keep the current color.">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <input
-                          type="color"
-                          value={editColor}
-                          onChange={(e) => {
-                            setEditColor(e.target.value)
-                            setEditColorTouched(true)
-                          }}
-                          style={{ width: 44, height: 38, border: 'none', background: 'none', cursor: 'pointer', padding: 0 }}
-                          aria-label="Reward button color"
+        <div className={styles.workspace}>
+          <div className={styles.mainColumn}>
+            {editing && (
+              <form onSubmit={handleSaveEdit} className={styles.editPanel}>
+                <div className={styles.editGrid}>
+                  <Field label={giveaway.type === 'redeem' ? 'Reward name / prize' : 'Prize'}>
+                    <Input value={editPrize} maxLength={giveaway.type === 'redeem' ? 45 : 120} required onChange={(e) => setEditPrize(e.target.value)} />
+                  </Field>
+                  {giveaway.type === 'redeem' && (
+                    <>
+                      <Field label="Point cost per entry">
+                        <Input type="number" min={1} max={1000000} value={editCost} required onChange={(e) => setEditCost(Number(e.target.value))} />
+                      </Field>
+                      <Field
+                        label="Number of winners"
+                        hint={winners.length > 0 ? `Can't go below the ${winners.length} already drawn.` : 'Spin this many winners from the pool.'}
+                      >
+                        <Input
+                          type="number"
+                          min={Math.max(1, winners.length)}
+                          max={50}
+                          value={editWinnerCount}
+                          required
+                          onChange={(e) => setEditWinnerCount(Number(e.target.value))}
                         />
-                        <span style={{ color: 'var(--text-muted, #888)', fontFamily: 'monospace' }}>
-                          {editColorTouched ? editColor : 'unchanged'}
-                        </span>
+                      </Field>
+                      <Field label="Button color" hint="Leave untouched to keep the current color.">
+                        <div className={styles.colorRow}>
+                          <input
+                            type="color"
+                            className={styles.colorInput}
+                            value={editColor}
+                            onChange={(e) => {
+                              setEditColor(e.target.value)
+                              setEditColorTouched(true)
+                            }}
+                            aria-label="Reward button color"
+                          />
+                          <span className={styles.colorValue}>{editColorTouched ? editColor : 'unchanged'}</span>
+                        </div>
+                      </Field>
+                      <Field label="Prompt" hint="Leave blank to keep the current prompt.">
+                        <Input value={editPrompt} maxLength={200} onChange={(e) => setEditPrompt(e.target.value)} />
+                      </Field>
+                      <Field label="Max entries per viewer each round" hint="Starting the next round resets this limit. Blank = unlimited.">
+                        <Input type="number" min={1} value={editMaxPerUser} placeholder="No limit" onChange={(e) => setEditMaxPerUser(e.target.value)} />
+                      </Field>
+                      <Field label="Max total entries per stream" hint="Blank = unlimited.">
+                        <Input type="number" min={1} value={editMaxPerStream} placeholder="No limit" onChange={(e) => setEditMaxPerStream(e.target.value)} />
+                      </Field>
+                      <Field label="Cooldown between entries (seconds)" hint="Blank = none.">
+                        <Input type="number" min={1} value={editCooldown} placeholder="None" onChange={(e) => setEditCooldown(e.target.value)} />
+                      </Field>
+                    </>
+                  )}
+                </div>
+                <div className={styles.editActions}>
+                  <Button type="submit" icon="fas fa-save" loading={update.isPending}>Save changes</Button>
+                  <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+                </div>
+              </form>
+            )}
+
+            <Card>
+              <h2 className={styles.sectionTitle}>Entrants</h2>
+              <p className={styles.sectionCopy}>
+                Odds update live as entries come in. Past winners can't win again this round.
+              </p>
+              <div className={styles.entrantsBody}>
+                {perUser.length === 0 ? (
+                  <EmptyState icon="fas fa-ticket" title="No entries yet" description="Entries appear here as viewers join." />
+                ) : (
+                  <>
+                    <div className={styles.entryToolbar}>
+                      <div className={styles.searchField}>
+                        <i className="fas fa-search" aria-hidden="true" />
+                        <Input
+                          type="search"
+                          value={entrantSearch}
+                          onChange={(event) => setEntrantSearch(event.target.value)}
+                          placeholder="Search viewers"
+                          aria-label="Search giveaway viewers"
+                        />
                       </div>
-                    </Field>
-                    <Field label="Prompt" hint="Leave blank to keep the current prompt.">
-                      <Input value={editPrompt} maxLength={200} onChange={(e) => setEditPrompt(e.target.value)} />
-                    </Field>
-                    <Field label="Max entries per viewer each round" hint="Starting the next round resets this limit. Blank = unlimited.">
-                      <Input type="number" min={1} value={editMaxPerUser} placeholder="No limit" onChange={(e) => setEditMaxPerUser(e.target.value)} />
-                    </Field>
-                    <Field label="Max total entries per stream" hint="Blank = unlimited.">
-                      <Input type="number" min={1} value={editMaxPerStream} placeholder="No limit" onChange={(e) => setEditMaxPerStream(e.target.value)} />
-                    </Field>
-                    <Field label="Cooldown between entries (seconds)" hint="Blank = none.">
-                      <Input type="number" min={1} value={editCooldown} placeholder="None" onChange={(e) => setEditCooldown(e.target.value)} />
-                    </Field>
+                      <span className={styles.searchCount} aria-live="polite">
+                        {entrantSearch.trim()
+                          ? `${visibleEntrants.length.toLocaleString()} of ${perUser.length.toLocaleString()} viewers`
+                          : `${perUser.length.toLocaleString()} viewers`}
+                      </span>
+                    </div>
+                    {visibleEntrants.length === 0 ? (
+                      <EmptyState
+                        icon="fas fa-search"
+                        title="No matching viewers"
+                        description={`No giveaway entrants match “${entrantSearch.trim()}”.`}
+                      />
+                    ) : (
+                      <div className={styles.tableViewport}>
+                        <Table columns={entrantColumns} data={visibleEntrants} rowKey={(r) => r.userId} emptyMessage="No entries yet" />
+                      </div>
+                    )}
                   </>
                 )}
               </div>
-              <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-                <Button type="submit" icon="fas fa-save" loading={update.isPending}>Save changes</Button>
-                <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
-              </div>
-            </form>
-          )}
-
-          {winners.length > 0 && (
-            <div style={{ marginTop: 16, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <span style={{ color: 'var(--text-muted, #888)', fontSize: 13 }}>
-                Winner{winners.length === 1 ? '' : 's'}{target > 1 ? ` (${winners.length} of ${target})` : ''}:
-              </span>
-              {winners.map((w, i) => (
-                <span
-                  key={`${w.userId}-${i}`}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    fontWeight: 700,
-                    background: 'var(--success-bg, rgba(34,197,94,0.14))',
-                    border: '1px solid var(--success-border, rgba(34,197,94,0.4))',
-                  }}
-                >
-                  @{w.username}
-                </span>
-              ))}
-              {target > 0 && !canDrawMore && eligiblePool.length === 0 && winners.length < target && (
-                <span style={{ color: 'var(--warning, #eab308)', fontSize: 13 }}>Everyone eligible has already won.</span>
-              )}
-            </div>
-          )}
-
-          <label className={styles.toggle}>
-            <input type="checkbox" checked={showRoll} onChange={(e) => setShowRoll(e.target.checked)} />
-            <span>
-              <strong>Show on-stream reveal</strong>
-              <br />
-              The secure draw happens first; the reel only reveals the saved winner.
-            </span>
-          </label>
-
-          {showLocalPreview && (
-            <div style={{ marginTop: 16, padding: 14, border: '1px dashed var(--border, rgba(255,255,255,0.2))', borderRadius: 12 }}>
-              <strong style={{ fontSize: 13 }}>Local reveal performance test</strong>
-              <p style={{ margin: '4px 0 10px', color: 'var(--text-muted)', fontSize: 12 }}>
-                Opens a local-only reel. It does not create entries, call Twitch, or announce a winner.
-              </p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <Button variant="ghost" type="button" onClick={() => startRollPreview(100)}>Preview 100 users</Button>
-                <Button variant="ghost" type="button" onClick={() => startRollPreview(200)}>Preview 200 users</Button>
-              </div>
-            </div>
-          )}
-
-          <div style={{ marginTop: 20 }}>
-            {perUser.length === 0 ? (
-              <EmptyState icon="fas fa-ticket" title="No entries yet" description="Entries appear here as viewers join." />
-            ) : (
-              <>
-                <div className={styles.entryToolbar}>
-                  <div className={styles.searchField}>
-                    <i className="fas fa-search" aria-hidden="true" />
-                    <Input
-                      type="search"
-                      value={entrantSearch}
-                      onChange={(event) => setEntrantSearch(event.target.value)}
-                      placeholder="Search viewers"
-                      aria-label="Search giveaway viewers"
-                    />
-                  </div>
-                  <span className={styles.searchCount} aria-live="polite">
-                    {entrantSearch.trim()
-                      ? `${visibleEntrants.length.toLocaleString()} of ${perUser.length.toLocaleString()} viewers`
-                      : `${perUser.length.toLocaleString()} viewers`}
-                  </span>
-                </div>
-                {visibleEntrants.length === 0 ? (
-                  <EmptyState
-                    icon="fas fa-search"
-                    title="No matching viewers"
-                    description={`No giveaway entrants match “${entrantSearch.trim()}”.`}
-                  />
-                ) : (
-                  <div className={styles.tableViewport}>
-                    <Table columns={entrantColumns} data={visibleEntrants} rowKey={(r) => r.userId} emptyMessage="No entries yet" />
-                  </div>
-                )}
-              </>
-            )}
+            </Card>
           </div>
-        </Card>
+
+          <aside className={styles.sideColumn}>
+            <Card>
+              <div className={styles.statusHeader}>
+                <h2 className={styles.statusTitle}>{giveaway.prize || 'Giveaway'}</h2>
+                <span className={`${styles.statusBadge} ${giveaway.status === 'open' ? styles.statusBadgeLive : ''}`}>
+                  {statusLabel}
+                </span>
+              </div>
+              <p className={styles.statusCopy}>
+                {giveaway.type === 'ticket'
+                  ? 'Viewers type !enter (one entry per person).'
+                  : `Viewers redeem the channel-point reward.${target > 1 ? ` ${target} winners.` : ''}`}
+              </p>
+
+              <div className={styles.stats}>
+                <div className={styles.stat}>
+                  <span className={styles.statLabel}>Viewers</span>
+                  <strong className={styles.statValue}>{perUser.length.toLocaleString()}</strong>
+                </div>
+                <div className={styles.stat}>
+                  <span className={styles.statLabel}>Entries</span>
+                  <strong className={styles.statValue}>{totalEntries.toLocaleString()}</strong>
+                </div>
+                <div className={styles.stat}>
+                  <span className={styles.statLabel}>Winners</span>
+                  <strong className={styles.statValue}>
+                    {winners.length.toLocaleString()}
+                    {target > 0 ? ` / ${target.toLocaleString()}` : ''}
+                  </strong>
+                </div>
+              </div>
+
+              <div className={styles.controlStack}>
+                {giveaway.type === 'ticket' && (giveaway.status === 'open' || giveaway.status === 'paused') && (
+                  <Button fullWidth icon="fas fa-lock" loading={lock.isPending} onClick={handleLock} disabled={perUser.length === 0}>
+                    Close Entries
+                  </Button>
+                )}
+                {canSpin && (
+                  <Button fullWidth icon="fas fa-circle-notch" loading={draw.isPending} onClick={handleDraw}>
+                    {winners.length === 0
+                      ? 'Draw winner'
+                      : target > 0
+                        ? `Draw next (${winners.length + 1} of ${target})`
+                        : 'Draw again'}
+                  </Button>
+                )}
+
+                <div className={styles.secondaryActions}>
+                  <Button variant="ghost" icon="fas fa-pen" onClick={() => (editing ? setEditing(false) : openEdit())}>
+                    {editing ? 'Cancel edit' : 'Edit'}
+                  </Button>
+                  {(giveaway.status === 'open' || giveaway.status === 'paused') && (
+                    <Button
+                      variant="ghost"
+                      icon={giveaway.status === 'paused' ? 'fas fa-play' : 'fas fa-pause'}
+                      loading={pause.isPending || resume.isPending}
+                      onClick={handlePauseToggle}
+                    >
+                      {giveaway.status === 'paused' ? 'Resume' : 'Pause'}
+                    </Button>
+                  )}
+                  {winners.length > 0 && (
+                    <Button variant="ghost" icon="fas fa-rotate" loading={redraw.isPending} onClick={handleRedraw}>Redraw last</Button>
+                  )}
+                  {winners.length > 0 && (
+                    <Button variant="ghost" icon="fas fa-bullhorn" loading={announce.isPending} onClick={handleAnnounceWinner}>
+                      Announce
+                    </Button>
+                  )}
+                </div>
+
+                {giveaway.type === 'redeem' && winners.length > 0 && (
+                  <Button fullWidth icon="fas fa-check" loading={reset.isPending} onClick={handleConfirmClear}>
+                    Confirm winner & start next round
+                  </Button>
+                )}
+              </div>
+
+              {winners.length > 0 && (
+                <>
+                  <div className={styles.winnerList}>
+                    <span className={styles.winnerLabel}>
+                      Winner{winners.length === 1 ? '' : 's'}{target > 1 ? ` (${winners.length} of ${target})` : ''}:
+                    </span>
+                    {winners.map((w, i) => (
+                      <span key={`${w.userId}-${i}`} className={styles.winner}>
+                        @{w.username}
+                      </span>
+                    ))}
+                  </div>
+                  {target > 0 && !canDrawMore && eligiblePool.length === 0 && winners.length < target && (
+                    <p className={styles.poolNote}>Everyone eligible has already won.</p>
+                  )}
+                </>
+              )}
+
+              <label className={styles.toggle}>
+                <input type="checkbox" checked={showRoll} onChange={(e) => setShowRoll(e.target.checked)} />
+                <span>
+                  <strong>Show on-stream reveal</strong>
+                  <br />
+                  The secure draw happens first; the reel only reveals the saved winner.
+                </span>
+              </label>
+
+              {showLocalPreview && (
+                <div className={styles.previewBlock}>
+                  <strong>Local reveal performance test</strong>
+                  <p>Opens a local-only reel. It does not create entries, call Twitch, or announce a winner.</p>
+                  <div className={styles.secondaryActions}>
+                    <Button variant="ghost" type="button" onClick={() => startRollPreview(100)}>Preview 100</Button>
+                    <Button variant="ghost" type="button" onClick={() => startRollPreview(200)}>Preview 200</Button>
+                  </div>
+                </div>
+              )}
+
+              <div className={styles.dangerZone}>
+                <Button variant="danger" fullWidth icon="fas fa-xmark" loading={close.isPending || redeemClose.isPending} onClick={handleClose}>
+                  {giveaway.type === 'redeem' ? 'End & remove reward' : 'End Giveaway'}
+                </Button>
+              </div>
+            </Card>
+          </aside>
+        </div>
       )}
 
       <Dialog

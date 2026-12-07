@@ -17,8 +17,9 @@ import { chatDispatchErrorCount, commandCooldownHitCount } from "./chat/chatDisp
 import { chatSendLimiter } from "./util/chatSendLimiter";
 import { eventsubFallbackCount } from "./chat/chatTransportSwitch";
 import { createReward, deleteReward, getRewardDiagnostics, getRewardSnapshot, setRewardPaused, updateReward, checkRedemptionsScope } from "./services/twitchChannelPoints.service";
-import { createGiveaway, getActiveGiveaway, resetEntries } from "./services/giveaway.service";
-import { replaceRewardForNextRound } from "./services/giveawayRoundReward.service";
+import { createGiveaway, getActiveGiveaway, pauseGiveaway, resetEntries } from "./services/giveaway.service";
+import { RoundNotOpenedError, replaceRewardForNextRound } from "./services/giveawayRoundReward.service";
+import { endGiveawayReward } from "./services/giveawayRewardState.service";
 import { decryptChannelAccessToken, clearCustomBotPermanentFailed } from "./util/twitchUtils";
 import logger from "./util/logger";
 import express from "express";
@@ -494,9 +495,13 @@ dbReady.then(async () => {
         const channel = await Channel.findOne({ where: { username: channelName } });
         const giveaway = await getActiveGiveaway(channelName);
         if (giveaway?.reward_id && channel?.twitch_user_id) {
-          await channelEvents.unsubscribeRedemption(channel, giveaway.reward_id);
+          const rewardId = giveaway.reward_id;
           // Remove the reward from the channel entirely when the giveaway ends.
-          await deleteReward(channel.id, giveaway.reward_id);
+          const ended = await endGiveawayReward({
+            deleteReward: () => deleteReward(channel.id, rewardId),
+            unsubscribe: () => channelEvents.unsubscribeRedemption(channel, rewardId),
+          });
+          if (!ended) return res.status(502).json({ error: "Twitch did not remove the reward" });
         }
         return res.json({ success: true });
       } catch (err) {
@@ -514,7 +519,8 @@ dbReady.then(async () => {
         const channel = await Channel.findOne({ where: { username: channelName } });
         const giveaway = await getActiveGiveaway(channelName);
         if (giveaway?.reward_id && channel?.twitch_user_id) {
-          await setRewardPaused(channel.id, giveaway.reward_id, paused);
+          const updated = await setRewardPaused(channel.id, giveaway.reward_id, paused);
+          if (!updated) return res.status(502).json({ error: "Twitch did not update the reward" });
         }
         return res.json({ success: true });
       } catch (err) {
@@ -567,6 +573,12 @@ dbReady.then(async () => {
         return res.json({ success: true, rewardId });
       } catch (err) {
         logger.error("[ControlAPI] Failed to reset redeem giveaway:", err);
+        if (err instanceof RoundNotOpenedError) {
+          // Match the paused reward, so Resume in the dashboard reopens both.
+          const giveaway = await getActiveGiveaway(channelName).catch(() => null);
+          if (giveaway) await pauseGiveaway(giveaway.id).catch(() => false);
+          return res.status(502).json({ reason: "round_cleared", error: "The round was cleared but its reward is still paused" });
+        }
         return res.status(502).json({ error: "Could not open the next giveaway round" });
       }
     });

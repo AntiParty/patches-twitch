@@ -2,6 +2,7 @@ import { strict as assert } from 'assert';
 import {
   isDuplicateEventSubSubscription,
   isEventSubAlreadyExistsError,
+  needsReauthorization,
   shouldReconnectEventSubSocket,
 } from '../../util/twitchEventSubWs';
 
@@ -57,5 +58,12 @@ describe('twitchEventSubWs subscription helpers', () => {
       shouldReconnectEventSubSocket(authoritative, authoritative, false),
       false,
     );
+  });
+
+  it('gives up on a failed refresh only when the streamer must log in again', () => {
+    assert.equal(needsReauthorization({ refresh_token: 'r', auth_revoked: false }), false);
+    assert.equal(needsReauthorization({ refresh_token: 'r', auth_revoked: true }), true);
+    assert.equal(needsReauthorization({ refresh_token: null, auth_revoked: false }), true);
+    assert.equal(needsReauthorization(null), true);
   });
 });

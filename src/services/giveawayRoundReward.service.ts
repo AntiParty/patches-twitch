@@ -31,6 +31,9 @@ export interface GiveawayRoundRewardDependencies {
   resetEntries: () => Promise<boolean>
 }
 
+/** The round was cleared, but its new reward is still paused on Twitch. */
+export class RoundNotOpenedError extends Error {}
+
 export async function replaceRewardForNextRound(
   input: GiveawayRoundRewardInput,
   deps: GiveawayRoundRewardDependencies,
@@ -93,7 +96,9 @@ export async function replaceRewardForNextRound(
     }
   }
   if (!opened) {
-    throw new Error('The next-round Twitch reward could not be opened.')
+    // It may have opened without us confirming it; pause so it can't take points unnoticed.
+    await deps.setRewardPaused(input.channelId, created.rewardId, true)
+    throw new RoundNotOpenedError('The next-round Twitch reward could not be opened.')
   }
   return created.rewardId
 }

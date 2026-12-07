@@ -25,8 +25,19 @@ export interface UserSubscription {
 
 const userWebSockets: Record<
   string,
-  { ws: WebSocket; sessionId: string | null; subscriptions: UserSubscription[]; shouldReconnect?: boolean }
+  {
+    ws: WebSocket;
+    sessionId: string | null;
+    subscriptions: UserSubscription[];
+    shouldReconnect?: boolean;
+    /** Wait before the next reconnect only; the default applies after that. */
+    nextReconnectDelayMs?: number;
+  }
 > = {};
+
+const RECONNECT_DELAY_MS = 5_000;
+// Refreshes fail for minutes at a time (cooldown, Twitch outage), so don't loop every few seconds.
+const REFRESH_RETRY_DELAY_MS = 60_000;
 
 // Track ongoing token refresh operations to prevent concurrent refreshes for the same user
 const tokenRefreshLocks: Map<string, Promise<string | null>> = new Map();
@@ -52,7 +63,25 @@ export function shouldReconnectEventSubSocket(
   return reconnectEnabled !== false && currentSocket === closingSocket;
 }
 
+/** After a failed token refresh: true when only a new login can fix it, false when it may work later. */
+export function needsReauthorization(
+  channel: { refresh_token?: string | null; auth_revoked?: boolean } | null,
+): boolean {
+  return !channel || !channel.refresh_token || Boolean(channel.auth_revoked);
+}
+
 function ensureUserSocket(userId: string, accessToken: string) {
+  const stopped = userWebSockets[userId];
+  if (stopped && stopped.shouldReconnect === false) {
+    // Stopped until the streamer logged in again. Reopen; the welcome resubscribes everything.
+    stopped.shouldReconnect = true;
+    stopped.sessionId = null;
+    stopped.nextReconnectDelayMs = undefined;
+    (async () => {
+      stopped.ws = await createUserWebSocket(userId, accessToken);
+    })();
+    return;
+  }
   if (!userWebSockets[userId]) {
     userWebSockets[userId] = {
       ws: null as unknown as WebSocket,
@@ -347,7 +376,13 @@ async function createUserWebSocket(userId: string, accessToken: string, reconnec
       }
       return;
     }
-    logger.warn(`[EventSubWs] WebSocket closed for user ${userId}, reconnecting in 5s...`);
+    const delayMs = socketState?.nextReconnectDelayMs ?? RECONNECT_DELAY_MS;
+    if (socketState) {
+      socketState.nextReconnectDelayMs = undefined;
+      // The session died with the socket; anything added meanwhile waits for the next welcome.
+      socketState.sessionId = null;
+    }
+    logger.warn(`[EventSubWs] WebSocket closed for user ${userId}, reconnecting in ${delayMs / 1000}s...`);
     setTimeout(async () => {
       const latestState = userWebSockets[userId];
       if (shouldReconnectEventSubSocket(latestState?.ws, ws, latestState?.shouldReconnect)) {
@@ -380,7 +415,7 @@ async function createUserWebSocket(userId: string, accessToken: string, reconnec
           }, 30000);
         }
       }
-    }, 5000);
+    }, delayMs);
   });
 
   ws.on('error', err => {
@@ -496,10 +531,20 @@ async function subscribeUserToEvents(sub: UserSubscription, accessToken: string,
     const newToken = await refreshPromise;
 
     if (!newToken) {
-      // Token refresh failed, disable reconnect and close WebSocket
-      logger.error(`[EventSubWs] Failed to refresh token for user ${userId}. Disabling reconnect.`);
-      if (userWebSockets[userId]) {
-        userWebSockets[userId].shouldReconnect = false;
+      let permanent = false;
+      try {
+        permanent = needsReauthorization((await Channel.findOne({ where: { twitch_user_id: userId } })) as any);
+      } catch (err) {
+        logger.warn(`[EventSubWs] Could not read ${userId} after a failed refresh; will retry:`, err);
+      }
+      logger.error(
+        `[EventSubWs] Failed to refresh token for user ${userId}. ` +
+          (permanent ? 'Not reconnecting until they log in again.' : `Retrying in ${REFRESH_RETRY_DELAY_MS / 1000}s.`),
+      );
+      // Skip if the socket this attempt belonged to has already been replaced.
+      if (userWebSockets[userId]?.sessionId === sessionId) {
+        if (permanent) userWebSockets[userId].shouldReconnect = false;
+        else userWebSockets[userId].nextReconnectDelayMs = REFRESH_RETRY_DELAY_MS;
         if (userWebSockets[userId].ws && typeof userWebSockets[userId].ws.close === 'function') {
           userWebSockets[userId].ws.close();
         }

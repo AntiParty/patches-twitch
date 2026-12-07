@@ -1,5 +1,6 @@
 import { strict as assert } from 'assert'
 import {
+  RoundNotOpenedError,
   replaceRewardForNextRound,
   type GiveawayRoundRewardDependencies,
 } from '@/services/giveawayRoundReward.service'
@@ -121,5 +122,42 @@ describe('replaceRewardForNextRound', () => {
       /read the current Twitch reward/,
     )
     assert.equal(deleted, false)
+  })
+
+  const failingDeps = (overrides: Partial<GiveawayRoundRewardDependencies>): GiveawayRoundRewardDependencies => ({
+    snapshotReward: async () => ({ title: 'Giveaway', cost: 500 }),
+    removeSubscription: async () => undefined,
+    deleteReward: async () => true,
+    createReward: async () => ({ ok: true, rewardId: 'reward-new' }),
+    updateReward: async () => true,
+    storeRewardId: async () => undefined,
+    addSubscription: () => undefined,
+    setRewardPaused: async () => true,
+    getRewardPausedState: async () => false,
+    resetEntries: async () => true,
+    ...overrides,
+  })
+  const input = { channelId: 7, broadcasterId: 'broadcaster', accessToken: 'token', rewardId: 'reward-old' }
+
+  it('says the round was cleared when only reopening fails, and leaves the reward paused', async () => {
+    const pauses: boolean[] = []
+    await assert.rejects(
+      replaceRewardForNextRound(input, failingDeps({
+        setRewardPaused: async (_channelId, _rewardId, paused) => {
+          pauses.push(paused)
+          return true
+        },
+        getRewardPausedState: async () => null,
+      })),
+      RoundNotOpenedError,
+    )
+    assert.equal(pauses[pauses.length - 1], true)
+  })
+
+  it('does not claim the round was cleared when it fails earlier', async () => {
+    await assert.rejects(
+      replaceRewardForNextRound(input, failingDeps({ deleteReward: async () => false })),
+      (error: unknown) => !(error instanceof RoundNotOpenedError),
+    )
   })
 })

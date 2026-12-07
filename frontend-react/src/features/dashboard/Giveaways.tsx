@@ -111,7 +111,7 @@ export function Giveaways() {
   const redeemClose = useMutation({ mutationFn: giveawaysApi.redeemClose, onSuccess: invalidate })
   const pause = useMutation({ mutationFn: giveawaysApi.pause, onSuccess: invalidate })
   const resume = useMutation({ mutationFn: giveawaysApi.resume, onSuccess: invalidate })
-  const reset = useMutation({ mutationFn: giveawaysApi.reset, onSuccess: invalidate })
+  const reset = useMutation({ mutationFn: giveawaysApi.reset, onSettled: invalidate })
   const lock = useMutation({ mutationFn: giveawaysApi.lock, onSuccess: invalidate })
   const update = useMutation({ mutationFn: giveawaysApi.update, onSuccess: invalidate })
   const removeEntrant = useMutation({ mutationFn: giveawaysApi.removeEntrant, onSuccess: invalidate })

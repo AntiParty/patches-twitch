@@ -17,6 +17,7 @@ import {
   resetEntries,
   resumeGiveaway,
 } from '@/services/giveaway.service';
+import { prepareDraw } from '@/services/giveawayRewardState.service';
 import { checkRedemptionsScope, updateReward } from '@/services/twitchChannelPoints.service';
 import logger from '@/util/logger';
 import { botControlHeaders, botControlUrl } from '@/util/botControl';
@@ -214,13 +215,29 @@ router.post('/api/user/giveaways/lock', requireUserAPI, csrfProtection, (req, re
   withChannel(req, res, 'lock', async (channel) => {
     const giveaway = await getActiveGiveaway(channel.username);
     if (!giveaway) return res.status(409).json({ error: 'No active giveaway.' });
-    const ok = await lockGiveaway(giveaway.id);
     if (giveaway.type === 'redeem' && giveaway.reward_id) {
-      await setRewardPausedViaControl(channel.username, true);
+      try {
+        await setRewardPausedViaControl(channel.username, true);
+      } catch {
+        return res.status(502).json({ error: 'Twitch could not pause the reward. Entries are still open.' });
+      }
     }
+    const ok = await lockGiveaway(giveaway.id);
     return res.json({ success: ok });
   })
 );
+
+/** Sends an error and returns false when a winner can't be drawn yet. */
+async function readyToDraw(giveaway: Giveaway, channel: ChannelIdentity, res: any): Promise<boolean> {
+  const state = await prepareDraw(giveaway, {
+    countEntries: async () => (await listEntries(giveaway.id)).total,
+    pauseReward: () => setRewardPausedViaControl(channel.username, true),
+  });
+  if (state === 'ready') return true;
+  if (state === 'no_entries') res.status(409).json({ error: 'No entries to draw from yet.' });
+  else res.status(502).json({ error: 'Twitch could not pause the reward, so no winner was drawn. Please try again.' });
+  return false;
+}
 
 // Draw/redraw only pick the winner and return it. The chat announcement is a
 // separate call the dashboard fires once the on-stream roll animation finishes,
@@ -229,6 +246,7 @@ router.post('/api/user/giveaways/draw', requireUserAPI, csrfProtection, (req, re
   withChannel(req, res, 'draw', async (channel) => {
     const giveaway = await getActiveGiveaway(channel.username);
     if (!giveaway) return res.status(409).json({ error: 'No active giveaway.' });
+    if (!(await readyToDraw(giveaway, channel, res))) return;
     const result = await drawWinner(giveaway.id);
     if (!result.ok) {
       return res.status(409).json({ error: 'No entries to draw from yet.' });
@@ -241,6 +259,7 @@ router.post('/api/user/giveaways/redraw', requireUserAPI, csrfProtection, (req, 
   withChannel(req, res, 'redraw', async (channel) => {
     const giveaway = await getActiveGiveaway(channel.username);
     if (!giveaway) return res.status(409).json({ error: 'No active giveaway.' });
+    if (!(await readyToDraw(giveaway, channel, res))) return;
     const result = await redraw(giveaway.id);
     if (!result.ok) {
       return res.status(409).json({ error: 'No eligible entries to redraw.' });
@@ -337,9 +356,13 @@ router.post('/api/user/giveaways/reset', requireUserAPI, csrfProtection, (req, r
         return res.json({ success: true });
       } catch (err: any) {
         logger.error('[GiveawayDashboard] reward reset proxy failed', err?.response?.data || err?.message);
-        return res.status(502).json({
-          error: 'Twitch could not open the next reward round. The current round was not cleared.',
-        });
+        let error = 'Twitch could not open the next reward round. The current round was not cleared.';
+        if (err?.response?.data?.reason === 'round_cleared') {
+          error = 'Entries were cleared, but Twitch could not reopen the reward. Press Resume to try again.';
+        } else if (!err?.response) {
+          error = 'The bot did not confirm the next round. Check the entries and reward before trying again.';
+        }
+        return res.status(502).json({ error });
       }
     }
     await resetEntries(giveaway.id);

@@ -382,7 +382,8 @@ export async function setRewardPaused(
   rewardId: string,
   paused: boolean
 ): Promise<boolean> {
-  return patchReward(channelId, rewardId, { is_paused: paused }, 'setRewardPaused');
+  // A reward that no longer exists can't be redeemed, so it counts as paused.
+  return patchReward(channelId, rewardId, { is_paused: paused }, 'setRewardPaused', { missingIsOk: paused });
 }
 
 /**
@@ -427,6 +428,8 @@ export async function deleteReward(channelId: number, rewardId: string): Promise
     });
     return true;
   } catch (err: any) {
+    // Already gone (e.g. the streamer removed it on Twitch), which is what we wanted.
+    if (err?.response?.status === 404) return true;
     logger.error('[ChannelPoints] deleteReward failed', err?.response?.data || err?.message);
     return false;
   }
@@ -436,7 +439,8 @@ async function patchReward(
   channelId: number,
   rewardId: string,
   body: Record<string, unknown>,
-  label: string
+  label: string,
+  opts: { missingIsOk?: boolean } = {}
 ): Promise<boolean> {
   try {
     await requestWithRefresh(channelId, async (channel, token) => {
@@ -452,6 +456,7 @@ async function patchReward(
     });
     return true;
   } catch (err: any) {
+    if (opts.missingIsOk && err?.response?.status === 404) return true;
     logger.error(`[ChannelPoints] ${label} failed`, err?.response?.data || err?.message);
     return false;
   }

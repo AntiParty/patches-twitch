@@ -1,3 +1,4 @@
+import { chatBlockReason } from "../chat/chatBlockReason";
 import { CustomBotAccount, Channel } from "../db";
 import { refreshCustomBotAccessToken, decryptCustomBotAccessToken, decryptCustomBotRefreshToken } from "../util/twitchUtils";
 import { reconnectChatBot } from "../util/ircBot";
@@ -64,6 +65,9 @@ async function tick(): Promise<void> {
 
         // Conduit chat has no IRC socket to reconnect; the subscription does not use the bot token.
         if (isEventSubChat(channelUsername)) continue;
+
+        // reconnectChatBot joins even without an existing client, so don't bring back a banned or disabled channel.
+        if (chatBlockReason(channel)) continue;
 
         await new Promise((r) => setTimeout(r, i * STAGGER_MS));
         try {

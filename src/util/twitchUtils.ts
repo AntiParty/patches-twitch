@@ -350,18 +350,17 @@ export const refreshAccessToken = async (channel: any) => {
   }
 
   // If token was permanently revoked (400 invalid grant), do not retry until user re-auths.
-  // Check both the in-memory set (fast) and the DB flag (survives restarts).
-  if (refreshPermanentFailed.has(key)) {
-    return null;
-  }
-  // DB check — catches channels that were revoked before the last process restart
+  // The DB flag decides: the web process clears it on login, and this process's memory can't see that.
   try {
     const revokedCheck = await Channel.findOne({ where: { username }, attributes: ['auth_revoked'] });
     if (revokedCheck && (revokedCheck as any).auth_revoked) {
-      refreshPermanentFailed.add(key); // populate in-memory cache
+      refreshPermanentFailed.add(key); // fallback for when the DB can't be read
       return null;
     }
-  } catch { /* non-fatal — fall through to attempt */ }
+    if (refreshPermanentFailed.has(key)) clearRefreshPermanentFailed(username);
+  } catch {
+    if (refreshPermanentFailed.has(key)) return null;
+  }
 
   // Check if we're in cooldown period
   const cooldownExpiry = refreshCooldowns[key];

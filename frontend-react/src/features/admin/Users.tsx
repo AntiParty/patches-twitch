@@ -41,12 +41,20 @@ export function Users() {
   })
   const ban = useMutation({
     mutationFn: ({ id, reason }: { id: number; reason: string }) => adminApi.banUser(id, reason),
-    onSuccess: () => { toast.success('User banned'); invalidate() },
+    onSuccess: (res) => {
+      if (res.botUpdated === false) toast.warning('User banned, but the bot could not be reached and may still be in their chat')
+      else toast.success('User banned')
+      invalidate()
+    },
     onError,
   })
   const unban = useMutation({
     mutationFn: (id: number) => adminApi.unbanUser(id),
-    onSuccess: () => { toast.success('User unbanned'); invalidate() },
+    onSuccess: (res) => {
+      if (res.botUpdated === false) toast.warning('User unbanned, but the bot could not be reached to rejoin their chat')
+      else toast.success('User unbanned')
+      invalidate()
+    },
     onError,
   })
   const grantSub = useMutation({

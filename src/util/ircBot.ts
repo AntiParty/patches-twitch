@@ -12,6 +12,7 @@ import { recordOperationalEvent } from "../services/operationalEvents.service";
 import { devModeChannels } from "./devModeState";
 import { stripInvisibleChars } from "./chatText";
 import { createIrcLineBuffer } from "./ircLineBuffer";
+import { getIrcLoginResult } from "./ircLoginResult";
 import { createSlidingWindowLimiter } from "./concurrency";
 import { dispatchChatMessage } from "../chat/dispatchChatMessage";
 import { chatSendLimiter, ChatQueueFullError } from "./chatSendLimiter";
@@ -661,6 +662,7 @@ export const startChatBot = async (
     const completeLines = takeLines(data.toString());
     if (completeLines.length === 0) return;
     const rawData = completeLines.join("\r\n");
+    const loginResults = completeLines.map(getIrcLoginResult);
 
     // Only log PRIVMSG (actual chat) and potential errors, not PING/PONG spam
     if (rawData.includes("PRIVMSG") || rawData.includes("NOTICE") || rawData.includes("Login")) {
@@ -671,7 +673,7 @@ export const startChatBot = async (
     // PASS/NICK have been accepted. This is the real "we're connected" signal
     // — not the TLS secureConnect callback. Release the per-channel start guard
     // and flip `connected` on the client record here.
-    if (rawData.includes(" 001 ") || rawData.includes("Welcome, GLHF")) {
+    if (loginResults.includes("accepted")) {
       if (clients[sanitizedUsername]) {
         clients[sanitizedUsername].connected = true;
         clients[sanitizedUsername].reconnectAttempts = 0;
@@ -691,7 +693,7 @@ export const startChatBot = async (
     }
 
     // Check for common error messages from Twitch
-    if (rawData.includes("Login authentication failed") || rawData.includes("Login unsuccessful")) {
+    if (loginResults.includes("rejected")) {
       // Release the start guard immediately so a follow-up reconnect (with a
       // freshly-rotated token) isn't blocked by the stale "in progress" flag.
       connectingChannels.delete(sanitizedUsername);

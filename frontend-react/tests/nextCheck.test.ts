@@ -10,23 +10,28 @@ function render(nextCheckAt: string | null) {
 }
 
 describe('leaderboard next-check countdown', () => {
-  test('formats minutes and zero-padded seconds', () => {
-    expect(formatCountdown(6 * 60_000 + 12_000)).toBe('6:12')
-    expect(formatCountdown(15 * 60_000)).toBe('15:00')
-    expect(formatCountdown(1)).toBe('0:01')
-    expect(formatCountdown(-5000)).toBe('0:00')
+  test('zero-pads minutes and seconds so the digits keep their width', () => {
+    expect(formatCountdown(6 * 60_000 + 12_000)).toBe('06:12')
+    expect(formatCountdown(65_000)).toBe('01:05')
+    expect(formatCountdown(1)).toBe('00:01')
+    expect(formatCountdown(-5000)).toBe('00:00')
+    expect(formatCountdown(3_723_000)).toBe('1:02:03')
   })
 
   test('counts down to the next scheduled check', () => {
-    expect(render('2026-10-21T17:06:12Z')).toContain('Next check in 6:12')
+    const html = render('2026-10-21T17:06:12Z')
+    expect(html).toContain('aria-label="06:12"')
+    expect(html).toContain('until next Embark check')
   })
 
   test('says it is checking once the time has passed', () => {
-    expect(render('2026-10-21T16:59:00Z')).toContain('Checking for new standings…')
+    const html = render('2026-10-21T16:59:00Z')
+    expect(html).toContain('Checking…')
+    expect(html).toContain('Looking for new standings')
   })
 
-  test('renders nothing before the bot has polled or for a bad timestamp', () => {
-    expect(render(null)).toBe('')
-    expect(render('not-a-date')).toBe('')
+  test('says the schedule is unavailable before the bot has polled or for a bad timestamp', () => {
+    expect(render(null)).toContain('Schedule unavailable')
+    expect(render('not a date')).toContain('Schedule unavailable')
   })
 })

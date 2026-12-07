@@ -326,8 +326,8 @@ dbReady.then(async () => {
             eventsubChannels: channelsOnTransport('eventsub'),
             conduitShardsAssigned: runtime?.shardsAssigned() ?? 0,
           });
-          // Enabled, non-revoked channels are the ones the bot should be in. DEV_CHANNELS narrows this in development, like BotManager.
-          const expectedWhere: any = { bot_enabled: true, auth_revoked: false };
+          // Enabled, non-banned, non-revoked channels are the ones the bot should be in. DEV_CHANNELS narrows this in development, like BotManager.
+          const expectedWhere: any = { bot_enabled: true, banned: false, auth_revoked: false };
           if (process.env.NODE_ENV === 'development' && process.env.DEV_CHANNELS) {
             const allowed = process.env.DEV_CHANNELS.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
             if (allowed.length > 0) expectedWhere.username = { [Op.in]: allowed };

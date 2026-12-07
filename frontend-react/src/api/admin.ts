@@ -26,8 +26,8 @@ export const adminApi = {
 
   setRole: (id: number, role: string) =>
     api.post(`/admin/api/users/${id}/set-role`, { role }),
-  banUser: (id: number, reason: string) => api.post(`/admin/api/users/${id}/ban`, { reason }),
-  unbanUser: (id: number) => api.post(`/admin/api/users/${id}/unban`),
+  banUser: (id: number, reason: string) => api.post<{ botUpdated?: boolean }>(`/admin/api/users/${id}/ban`, { reason }),
+  unbanUser: (id: number) => api.post<{ botUpdated?: boolean }>(`/admin/api/users/${id}/unban`),
   grantSubscription: (id: number, tier = 'custom_bot', durationDays = 30) =>
     api.post(`/admin/api/users/${id}/grant-subscription`, { tier, durationDays }),
   revokeSubscription: (id: number) => api.post(`/admin/api/users/${id}/revoke-subscription`),

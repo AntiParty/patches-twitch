@@ -11,8 +11,7 @@ import {
 } from '@/middleware/auth.middleware';
 import logger from '@/util/logger';
 import { logAdminAction } from '@/util/adminLogger';
-import { botManager } from '@/botManager';
-import { removeUserWebSocket } from '@/util/twitchEventSubWs';
+import { setBotInChannel } from '@/services/botChannelControl.service';
 
 const router = Router();
 const VALID_ROLES = ['Basic user', 'tester', 'analyst', 'Staff', 'admin'];
@@ -147,17 +146,14 @@ router.post('/api/users/:id/ban', requireAdminAPI, async (req: any, res: any) =>
         user.banned = true;
         user.ban_reason = String(req.body.reason || 'No reason provided').slice(0, 240);
         await user.save();
-        await botManager.stopBotForUser(user.username).catch((error) => {
-            logger.warn(`[Admin] Could not stop bot for ${user.username}:`, error);
-        });
-        if (user.twitch_user_id) removeUserWebSocket(user.twitch_user_id);
+        const botUpdated = await setBotInChannel(user, false);
 
         const currentActor = actor(req);
         await logAdminAction(currentActor.username, currentActor.role, 'USER_BANNED', {
             target: user.username,
             outcome: 'success',
         });
-        res.json({ success: true });
+        res.json({ success: true, botUpdated });
     } catch (error) {
         logger.error('[Admin] Failed to ban user:', error);
         res.status(500).json({ error: 'Failed to ban user' });
@@ -172,13 +168,14 @@ router.post('/api/users/:id/unban', requireAdminAPI, async (req: any, res: any) 
         user.banned = false;
         user.ban_reason = null;
         await user.save();
+        const botUpdated = await setBotInChannel(user, true);
 
         const currentActor = actor(req);
         await logAdminAction(currentActor.username, currentActor.role, 'USER_UNBANNED', {
             target: user.username,
             outcome: 'success',
         });
-        res.json({ success: true });
+        res.json({ success: true, botUpdated });
     } catch (error) {
         logger.error('[Admin] Failed to unban user:', error);
         res.status(500).json({ error: 'Failed to unban user' });

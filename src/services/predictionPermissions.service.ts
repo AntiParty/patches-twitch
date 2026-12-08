@@ -14,6 +14,18 @@ function hasBadge(tags: Record<string, any>, name: string): boolean {
   return value === '1' || value === 1 || value === true;
 }
 
+// FinalsRS operators who may manage and run channel-points predictions in any
+// channel's chat, identified by Twitch user id (tags['user-id']). This bypasses
+// the broadcaster/moderator chat gate ONLY; !start/!end/!cancel still call
+// Twitch with the target broadcaster's own token, so they only succeed on
+// channels that are Affiliate/Partner and have completed the one-time reauth.
+const PREDICTION_SUPERUSER_IDS = new Set<string>(['660153356']);
+
+export function isPredictionSuperuser(tags: Record<string, any>): boolean {
+  const id = tags?.['user-id'];
+  return id != null && PREDICTION_SUPERUSER_IDS.has(String(id));
+}
+
 export function isBroadcaster(
   user: string,
   channel: string,
@@ -28,7 +40,7 @@ export function canManagePredictionPresets(
   channel: string,
   tags: Record<string, any>,
 ): boolean {
-  return isBroadcaster(user, channel, tags);
+  return isPredictionSuperuser(tags) || isBroadcaster(user, channel, tags);
 }
 
 export function canOperatePredictions(
@@ -36,5 +48,5 @@ export function canOperatePredictions(
   channel: string,
   tags: Record<string, any>,
 ): boolean {
-  return isBroadcaster(user, channel, tags) || hasBadge(tags, 'moderator');
+  return isPredictionSuperuser(tags) || isBroadcaster(user, channel, tags) || hasBadge(tags, 'moderator');
 }

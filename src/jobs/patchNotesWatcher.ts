@@ -1,9 +1,11 @@
 // patchNotesWatcher.ts
-// Watches Steam for Embark's weekly patch notes (Thursdays ~10:00 UTC) and keeps
-// the weapon stats in sync with thefinals.wiki. Everything it finds lands in the
-// admin review queue (/admin/balance); nothing is applied automatically.
+// Watches Embark's weekly patch notes (Thursdays ~10:00 UTC) and keeps the weapon
+// stats in sync with thefinals.wiki. Balance changes come from Steam and land in
+// /admin/balance; Twitch Drops campaigns come from the reachthefinals.com feed and
+// land in /admin/drops. Nothing is applied automatically.
 import logger from '@/util/logger';
 import { getMeta, pollPatchNotesNow, syncWikiNow } from '@/services/balanceReview.service';
+import { dropsImporter } from '@/services/dropsImport.service';
 
 const TICK_MS = 15 * 60 * 1000;
 const OFF_WINDOW_POLL_MS = 6 * 60 * 60 * 1000;
@@ -36,6 +38,57 @@ export function shouldPollNow(now: Date, lastPollAt: number | null, tz: string =
   const { weekday, hour } = localDayAndHour(now, tz);
   if (weekday === 4 && hour >= 4 && hour < 9) return true;
   return lastPollAt == null || now.getTime() - lastPollAt > OFF_WINDOW_POLL_MS;
+}
+
+// Embark publishes the Thursday patch notes at 10:00 UTC every week, whatever the
+// season (4:00 AM MDT in summer, 3:00 AM MST in winter). The drops check runs 20
+// minutes later, retries while that day's post hasn't appeared, and otherwise runs
+// every 6 hours to catch drops announced in other posts during the week.
+const DROPS_TICK_MS = 60 * 1000;
+const DROPS_CHECK_UTC = { hour: 10, minute: 20 };
+const DROPS_RETRY_UNTIL_UTC_HOUR = 15;
+const DROPS_RETRY_MS = 15 * 60 * 1000;
+const DROPS_OFF_DAY_MS = 6 * 60 * 60 * 1000;
+
+export interface DropsScheduleState {
+  lastCheckAt: number | null;
+  /** UTC date (YYYY-MM-DD) of the newest post seen in the feed. */
+  latestPostDay: string | null;
+}
+
+export function shouldCheckDropsNow(now: Date, state: DropsScheduleState): boolean {
+  const t = now.getTime();
+  const day = now.toISOString().slice(0, 10);
+  const slot = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), DROPS_CHECK_UTC.hour, DROPS_CHECK_UTC.minute);
+  const windowEnd = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), DROPS_RETRY_UNTIL_UTC_HOUR);
+  const inThursdayWindow = now.getUTCDay() === 4 && t >= slot && t < windowEnd;
+  if (inThursdayWindow && state.latestPostDay !== day) {
+    if (state.lastCheckAt == null || state.lastCheckAt < slot) return true;
+    return t - state.lastCheckAt >= DROPS_RETRY_MS;
+  }
+  return state.lastCheckAt == null || t - state.lastCheckAt >= DROPS_OFF_DAY_MS;
+}
+
+function startDropsSchedule(): () => void {
+  const state: DropsScheduleState = { lastCheckAt: null, latestPostDay: null };
+  let busy = false;
+  const tick = async () => {
+    if (busy || !shouldCheckDropsNow(new Date(), state)) return;
+    busy = true;
+    try {
+      const result = await dropsImporter.check();
+      if (result.latestPostAt) state.latestPostDay = result.latestPostAt.slice(0, 10);
+      if (result.status === 'created') logger.info(`[drops] New Twitch Drops draft from ${result.title}`);
+    } catch (err) {
+      logger.error('[drops] Patch notes drops check failed:', err);
+    } finally {
+      state.lastCheckAt = Date.now();
+      busy = false;
+    }
+  };
+  void tick();
+  const handle = setInterval(() => void tick(), DROPS_TICK_MS);
+  return () => clearInterval(handle);
 }
 
 export function startPatchNotesWatcher(): () => void {
@@ -86,10 +139,12 @@ export function startPatchNotesWatcher(): () => void {
     await tick();
   })();
   const handle = setInterval(() => void tick(), TICK_MS);
-  logger.info(`[patchNotes] Watcher started (tz ${tz})`);
+  const stopDrops = startDropsSchedule();
+  logger.info(`[patchNotes] Watcher started (tz ${tz}); drops check Thursdays at 10:20 UTC`);
 
   return () => {
     stopped = true;
     clearInterval(handle);
+    stopDrops();
   };
 }

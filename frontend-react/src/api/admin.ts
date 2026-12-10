@@ -8,6 +8,8 @@ import type {
   OperationsOverview,
   BotHealth,
   DropsConfig,
+  DropsDraft,
+  DropsDraftCheck,
   ProbeReport,
   LivePlayersReport,
   TrollResponse,
@@ -65,7 +67,12 @@ export const adminApi = {
   syncBalance: () => api.post<BalanceSyncResult>('/admin/api/balance/sync'),
 
   getDrops: () => api.get<DropsConfig>('/admin/api/drops'),
-  saveDrops: (config: DropsConfig) => api.post<{ success: boolean; config: DropsConfig }>('/admin/api/drops', config),
+  /** `draftId` closes the patch notes draft the form was loaded from. */
+  saveDrops: (config: DropsConfig, draftId?: string) =>
+    api.post<{ success: boolean; config: DropsConfig }>('/admin/api/drops', draftId ? { ...config, draftId } : config),
+  getDropsDraft: () => api.get<{ draft: DropsDraft | null }>('/admin/api/drops/draft'),
+  checkDropsDraft: () => api.post<DropsDraftCheck>('/admin/api/drops/draft/check'),
+  dismissDropsDraft: (id: string) => api.post<{ success: boolean }>('/admin/api/drops/draft/dismiss', { id }),
   uploadDropImage: (file: File) => {
     const form = new FormData()
     form.append('image', file)

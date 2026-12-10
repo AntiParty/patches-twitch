@@ -78,6 +78,34 @@ export interface DropsConfig {
   drops: DropItem[]
 }
 
+/* Drops read from a reachthefinals.com patch notes post, waiting for admin review. */
+export interface DropsDraft {
+  /** The post's URL. */
+  id: string
+  title: string
+  url: string
+  postedAt: string
+  heading: string
+  /** How many campaigns from the post were merged; above 1, each drop's category is its campaign. */
+  campaignCount: number
+  drops: DropItem[]
+  /** ISO, set to 23:59 UTC on the announced day; '' when no date was found. */
+  endsAt: string
+  /** The sentence the end date came from. */
+  endsAtText: string
+  imageSourceUrl: string
+  /** Our copy under /uploads; '' when there was no banner or the download failed. */
+  featuredImage: string
+  foundAt: string
+}
+
+export type DropsImportStatus = 'created' | 'pending' | 'handled' | 'published' | 'ended' | 'none'
+
+export interface DropsDraftCheck {
+  result: { status: DropsImportStatus; title?: string }
+  draft: DropsDraft | null
+}
+
 export interface AuditEvent {
   timestamp?: string
   createdAt?: string

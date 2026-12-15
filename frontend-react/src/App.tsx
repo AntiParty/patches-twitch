@@ -9,6 +9,7 @@ import { AppLayout } from '@/layouts/AppLayout'
 import { DashboardLayout } from '@/layouts/DashboardLayout'
 import { AdminLayout } from '@/layouts/AdminLayout'
 import { ProtectedRoute } from '@/routes/ProtectedRoute'
+import { RouteMeta } from '@/routes/RouteMeta'
 import { Landing } from '@/features/landing/Landing'
 import { NotFound } from '@/pages/NotFound'
 import { Overview } from '@/features/dashboard/Overview'
@@ -67,6 +68,7 @@ const AdminLivePlayers = lazy(() =>
 export default function App() {
   return (
     <BrowserRouter>
+      <RouteMeta />
       <Suspense
         fallback={
           <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>

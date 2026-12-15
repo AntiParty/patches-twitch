@@ -4,7 +4,8 @@
  * - POST /api/onboarding/complete     marks the first-run wizard done (finish or skip)
  */
 import { Router } from 'express';
-import { Channel } from '@/db';
+import { Channel, CommandUsage } from '@/db';
+import { buildSetupChecklist } from '@/services/setupChecklist.service';
 import logger from '@/util/logger';
 import { requireUserAPI } from '@/middleware/auth.middleware';
 import { csrfProtection } from '@/middleware/csrf.middleware';
@@ -46,6 +47,25 @@ router.get('/api/onboarding/lookup', requireUserAPI, async (req: any, res: any) 
   } catch (err) {
     logger.error('[Onboarding] lookup failed:', err);
     return res.status(500).json({ error: 'Lookup failed.' });
+  }
+});
+
+router.get('/api/onboarding/checklist', requireUserAPI, async (req: any, res: any) => {
+  try {
+    const username = req.session.twitchUsername;
+    const channel: any = await Channel.findOne({ where: { username } });
+    if (!channel) return res.status(404).json({ error: 'Channel not found.' });
+    const successfulCommands = await CommandUsage.count({ where: { channel: username, success: true } });
+    return res.json(buildSetupChecklist({
+      playerId: channel.get('player_id') || null,
+      botEnabled: Boolean(channel.get('bot_enabled')),
+      authRevoked: Boolean(channel.auth_revoked),
+      chatReadinessCode: channel.get('chat_readiness_code') || null,
+      successfulCommands,
+    }));
+  } catch (err) {
+    logger.error('[Onboarding] checklist failed:', err);
+    return res.status(500).json({ error: 'Failed to load setup checklist.' });
   }
 });
 

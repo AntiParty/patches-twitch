@@ -5,6 +5,7 @@ import path from 'path';
 import { EventSource } from 'eventsource';
 import { sendInfoToDiscord } from '@/handlers/discordHandler';
 import logger from '@/util/logger';
+import { createSerialRunner, writeFileAtomic } from '@/util/atomicWrite';
 import { updateRSHistory } from '@/util/rsPredictor';
 import { updatePeakRanks } from '@/jobs/peakUpdater';
 import { updateRankProgress } from '@/services/rankGoal.service';
@@ -45,7 +46,7 @@ let meta: CacheMeta | null = null;
 async function saveMeta(next: CacheMeta) {
   meta = next;
   try {
-    await fs.writeFile(META_FILE, JSON.stringify(next, null, 2), 'utf8');
+    await writeFileAtomic(META_FILE, JSON.stringify(next, null, 2));
   } catch (e) {
     logger.error('[CacheUpdater] Failed to write meta.json:', e);
   }
@@ -171,12 +172,23 @@ async function fetchBoard(forceWrite: boolean): Promise<FetchedBoard | null> {
 }
 
 // ── Fetch regular leaderboard + write cache ──────────────────────────────────
-export async function fetchAndWriteRegular(forceWrite = false): Promise<boolean> {
+// The poll timer, the event stream and the initial load can all fire together.
+// Run them one at a time so two refreshes never write the cache or run the
+// post-update hooks concurrently; a burst collapses into one follow-up run.
+let forceRequested = false;
+const runSerialRefresh = createSerialRunner(async () => {
+  const forceWrite = forceRequested;
+  forceRequested = false;
   try {
     return await refreshRegular(forceWrite);
   } finally {
     await recordCheck();
   }
+});
+
+export function fetchAndWriteRegular(forceWrite = false): Promise<boolean> {
+  if (forceWrite) forceRequested = true;
+  return runSerialRefresh();
 }
 
 async function refreshRegular(forceWrite: boolean): Promise<boolean> {
@@ -228,10 +240,11 @@ async function refreshRegular(forceWrite: boolean): Promise<boolean> {
       logger.debug(`[CacheUpdater] S${currentRegularSeason} leaderboard unchanged (${board.source}), skipping.`);
       return false;
     }
-    lastBoardHash = hash;
 
+    // Only remember the hash once the write succeeded, so a failed write is retried.
     const cachePath = getCachePath('regular', currentRegularSeason);
-    await fs.writeFile(cachePath, JSON.stringify(normalized, null, 2), 'utf8');
+    await writeFileAtomic(cachePath, JSON.stringify(normalized, null, 2));
+    lastBoardHash = hash;
     logger.info(`[CacheUpdater] Regular S${currentRegularSeason} cache updated from ${board.source} — ${normalized.length} entries.`);
 
     // Write meta.json so other modules know the current season
@@ -329,7 +342,7 @@ export async function fetchAndWriteBannedPlayers(): Promise<void> {
       .filter(p => p.unbanTimestamp === null)
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
-    await fs.writeFile(BANNED_CACHE_FILE, JSON.stringify(active, null, 2), 'utf8');
+    await writeFileAtomic(BANNED_CACHE_FILE, JSON.stringify(active, null, 2));
     logger.info(`[CacheUpdater] Banned players cache updated — ${active.length} active bans.`);
   } catch (err) {
     logger.error('[CacheUpdater] Failed to fetch banned players:', err);

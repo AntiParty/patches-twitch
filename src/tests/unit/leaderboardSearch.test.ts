@@ -20,11 +20,9 @@ describe('searchPlayer (shared leaderboard matcher)', () => {
     assert.equal(p?.rank, 12);
   });
 
-  it('falls back to same-name/different-tag when the exact tag is absent', () => {
-    // "lamp#0000" not present, but "lamp#..." is — match a same-name account.
-    const p = searchPlayer(board, 'lamp#0000');
-    assert.ok(p, 'expected a same-name match');
-    assert.equal(p!.name.split('#')[0], 'lamp');
+  it('never falls back to a same-name account with a different tag', () => {
+    // "lamp#0000" is absent; "lamp#5944" is a different person and must not match.
+    assert.equal(searchPlayer(board, 'lamp#0000'), null);
   });
 
   it('does NOT match a different, longer-named player when the tag is absent', () => {

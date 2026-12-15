@@ -15,9 +15,10 @@ import { rateLimitFeedback } from '@/middleware/security';
 import { getAnalytics } from '@/util/webAnalytics';
 import { botControlHeaders, botControlUrl } from '@/util/botControl';
 import { log } from 'console';
-import { Op } from 'sequelize';
+import { Op, fn, literal } from 'sequelize';
 import { createEmbarkStatsHandler } from '@/services/embarkStats.service';
 import { platformCommandStats } from '@/services/platformCommandStats.service';
+import { lookupDemand } from '@/services/lookupDemand.service';
 import { createDropsStreamersService } from '@/services/dropsStreamers.service';
 import { getBotLiveStatus, getPerformanceHistory } from '@/services/operationsAnalytics.service';
 import { getPublicTtk } from '@/services/ttkPublic.service';
@@ -415,6 +416,15 @@ router.get('/api/embark-stats', async (req: Request, res: Response) => {
         }),
         getCommandsProcessed: platformCommandStats.getCommandsProcessed,
         getApiRequests,
+        countWeeklyActiveChannels: async () => {
+            const rows = await CommandUsage.findAll({
+                attributes: [[fn('COUNT', literal('DISTINCT channel')), 'n']],
+                where: { success: true, timestamp: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
+                raw: true,
+            }) as any[];
+            return Number(rows[0]?.n ?? 0);
+        },
+        getLookupSummary: () => lookupDemand.getLookupSummary(30),
     })(req, res);
 });
 

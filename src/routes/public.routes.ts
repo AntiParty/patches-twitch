@@ -385,7 +385,7 @@ router.get("/force-stats", async (req: Request, res: Response) => {
 
         const stats = {
             userCount,
-            commandsProcessed: getCommandsProcessed(),
+            commandsProcessed: await platformCommandStats.getCommandsProcessed().catch(() => getCommandsProcessed()),
             apiRequests: getApiRequests(),
             uptime
         };

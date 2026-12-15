@@ -116,6 +116,27 @@ PlatformStatsSnapshot.init(
     timestamps: false,
   },
 );
+/**
+ * One row per `!rank` leaderboard lookup. Lets us say how many viewer requests
+ * went unanswered because the player was not on the leaderboard we can read.
+ */
+export class LookupOutcome extends Model {}
+LookupOutcome.init(
+  {
+    timestamp: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+    channel: { type: DataTypes.STRING, allowNull: false },
+    outcome: { type: DataTypes.STRING(16), allowNull: false },
+    query: { type: DataTypes.STRING(50), allowNull: true },
+  },
+  {
+    sequelize: sequelizeMetrics,
+    modelName: 'LookupOutcome',
+    tableName: 'LookupOutcomes',
+    timestamps: false,
+    indexes: [{ fields: ['timestamp'] }],
+  },
+);
+
 // IGN Visit model for the YouTube/IGN experiment
 export class IGNVisit extends Model {}
 IGNVisit.init(
@@ -347,6 +368,7 @@ export const metricsDbReady = sequelizeMetrics
         await ProbePathDaily.destroy({ where: { day: { [Op.lt]: probeDetailCutoff } } });
         await ProbeSample.destroy({ where: { timestamp: { [Op.lt]: thirtyDaysAgo } } });
         await ProbeDaily.destroy({ where: { day: { [Op.lt]: probeTotalsCutoff } } });
+        await LookupOutcome.destroy({ where: { timestamp: { [Op.lt]: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) } } });
         if (deletedRequests > 0 || deletedPerf > 0 || deletedIGN > 0) {
           logger.info(`[metrics-db] Cleaned up ${deletedRequests} reqs (60d), ${deletedPerf} perf (30d), and ${deletedIGN} IGN logs (7d).`);
         }

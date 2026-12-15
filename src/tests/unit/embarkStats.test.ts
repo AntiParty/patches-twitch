@@ -8,6 +8,8 @@ describe('Embark stats', () => {
       countCreatedPredictions: async () => 18,
       getCommandsProcessed: () => 12_345,
       getApiRequests: () => 678,
+      countWeeklyActiveChannels: async () => 9,
+      getLookupSummary: async () => ({ total: 100, unanswered: 30 }),
     });
     let body: unknown;
 
@@ -18,6 +20,8 @@ describe('Embark stats', () => {
       commandsProcessed: 12_345,
       predictionsCreated: 18,
       apiRequests: 678,
+      weeklyActiveChannels: 9,
+      lookups: { total: 100, unanswered: 30, days: 30 },
     });
   });
 
@@ -27,6 +31,8 @@ describe('Embark stats', () => {
       countCreatedPredictions: async () => 18,
       getCommandsProcessed: async () => 12_345,
       getApiRequests: () => 678,
+      countWeeklyActiveChannels: async () => 9,
+      getLookupSummary: async () => ({ total: 100, unanswered: 30 }),
     });
     let body: unknown;
 
@@ -37,6 +43,8 @@ describe('Embark stats', () => {
       commandsProcessed: 12_345,
       predictionsCreated: 18,
       apiRequests: 678,
+      weeklyActiveChannels: 9,
+      lookups: { total: 100, unanswered: 30, days: 30 },
     });
   });
 
@@ -46,6 +54,8 @@ describe('Embark stats', () => {
       countCreatedPredictions: async () => 18,
       getCommandsProcessed: () => 12_345,
       getApiRequests: () => 678,
+      countWeeklyActiveChannels: async () => 9,
+      getLookupSummary: async () => ({ total: 100, unanswered: 30 }),
     });
     let statusCode: number | undefined;
     let body: unknown;

@@ -1,6 +1,7 @@
 import { Channel, getCustomResponse, RankGoal } from "../db";
 import logger from "../util/logger";
 import { searchPlayer } from "../util/leaderboardSearch";
+import { lookupDemand, classifyLookup } from "@/services/lookupDemand.service";
 import { getLatestLeaderboardData, getTransitionSuffix } from "../util/leaderboardCache";
 import { computeGoalProgress, normalizeStoredGoal } from "../util/rankGoal";
 
@@ -133,6 +134,11 @@ export const execute = async (ctx: CommandContext, _channel?: string, _message?:
     }
 
     const player = searchPlayer(regularData, finalsName!, { fuzzy: isLookup });
+    void lookupDemand.recordLookup({
+      channel: normalizedChannel,
+      outcome: classifyLookup({ isViewerLookup: isLookup, found: Boolean(player) }),
+      query: finalsName!,
+    });
 
     // Use the actual found name for display (so "lamp" → "lamp#5944")
     if (isLookup && player) {

@@ -9,7 +9,7 @@ describe('findRankedPlayer', () => {
 
   it('never matches a longer name', () => assert.equal(findRankedPlayer(data, 'ninja#1234'), null));
   it('matches the exact id', () => assert.equal(findRankedPlayer(data, 'lamp#5944')?.rankScore, 30000));
-  it('accepts the same name with a different tag', () =>
-    assert.equal(findRankedPlayer(data, 'lamp#1111')?.rankScore, 30000));
+  it('rejects the same name with a different tag', () =>
+    assert.equal(findRankedPlayer(data, 'lamp#1111'), null));
   it('does not guess from an id without a tag', () => assert.equal(findRankedPlayer(data, 'lam'), null));
 });

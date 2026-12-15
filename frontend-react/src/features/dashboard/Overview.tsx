@@ -15,6 +15,7 @@ import { rankApi, RANK_MILESTONES, RANK_NAMES, RANK_THRESHOLDS } from '@/api/ran
 import type { CurrentRank, RankGoal } from '@/types/rank'
 import { useCommands, useProfile, useToggleBot } from './hooks'
 import { ChatReadinessNotice } from './ChatReadinessNotice'
+import { SetupChecklist } from './SetupChecklist'
 import styles from './Overview.module.css'
 
 const fmt = (n: number) => n.toLocaleString('en-US')
@@ -95,6 +96,8 @@ export function Overview() {
       </section>
 
       <ChatReadinessNotice issue={profile.chatReadiness} />
+
+      <SetupChecklist />
 
       <div className={styles.grid}>
         <RankNow linked={Boolean(profile.playerId)} />

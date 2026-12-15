@@ -25,6 +25,7 @@ import { startCacheUpdater } from "@/jobs/cacheUpdater";
 import { blockSuspiciousRequests, rateLimitByIP } from "@/middleware/security";
 import { trackProbes } from '@/services/probeTracker.service';
 import { platformStatsPersistence } from '@/services/platformStatsPersistence.service';
+import { platformCommandStats } from '@/services/platformCommandStats.service';
 
 // Import all routes
 import routes from './routes';
@@ -108,10 +109,13 @@ void platformStatsPersistence.loadLifetimeCounters()
 // Writes current stats to stats.json
 async function exportStatsToJson() {
   try {
-    const [userCount, predictionsCreated] = await Promise.all([
+    const [userCount, predictionsCreated, recordedCommands] = await Promise.all([
       Channel.count(),
       PredictionAutomationRun.count({ where: { twitch_prediction_id: { [Op.not]: null } } }),
+      // Same durable source as /api/embark-stats so every public number agrees.
+      platformCommandStats.getCommandsProcessed().catch(() => null),
     ]);
+    if (recordedCommands !== null) commandsProcessed = recordedCommands;
     const uptime = Math.floor((Date.now() - serverStartTime) / 1000);
     const stats = {
       userCount,

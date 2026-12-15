@@ -39,3 +39,12 @@ export function useCompleteOnboarding() {
     onSuccess: () => qc.invalidateQueries({ queryKey: PROFILE_KEY }),
   })
 }
+
+/** Setup checklist; polls while incomplete so the last step ticks over after a test !rank. */
+export function useSetupChecklist() {
+  return useQuery({
+    queryKey: ['dashboard', 'setup-checklist'] as const,
+    queryFn: onboardingApi.checklist,
+    refetchInterval: (query) => (query.state.data?.complete ? false : 15_000),
+  })
+}

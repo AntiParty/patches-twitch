@@ -8,7 +8,7 @@
  *
  * Matching priority:
  *   1. Exact full id match — "lamp#5944"
- *   2. With a tag but no exact match — same name, any tag ("lamp#...")
+ *   2. With a tag but no exact match — no result (a different tag is a different player)
  *   3. No tag — exact name-part match, then name-part prefix; best rank wins.
  *
  * Only the Embark `name` field is consulted (never steam/psn/xbox names), which
@@ -63,12 +63,9 @@ export function searchPlayer(data: any[] | null, query: string, options: SearchP
   const exact = data.find(p => typeof p?.name === 'string' && p.name.toLowerCase() === q);
   if (exact) return exact;
 
-  if (q.includes('#')) {
-    // Has a tag but no exact match — match on name-part prefix as fallback.
-    // The trailing '#' is required so "ninja#1234" never matches "ninjawarrior#9999".
-    const base = q.split('#')[0];
-    return data.find(p => typeof p?.name === 'string' && p.name.toLowerCase().startsWith(base + '#')) ?? null;
-  }
+  // A full Embark id (name#tag) identifies exactly one account. A different tag
+  // is a different player, so never fall back to a same-name account.
+  if (q.includes('#')) return null;
 
   // No tag — search by name portion only.
   // 2. Exact name-part match — "lamp" matches "lamp#5944" and "lamp#1111"; pick best rank.

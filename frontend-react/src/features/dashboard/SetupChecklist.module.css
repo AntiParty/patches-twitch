@@ -1,0 +1,43 @@
+.card {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--radius);
+}
+
+.title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.list li {
+  display: flex;
+  gap: 10px;
+}
+
+.mark {
+  flex: 0 0 auto;
+  width: 14px;
+  text-align: center;
+}
+
+.done {
+  color: var(--text-muted, inherit);
+}
+
+.hint {
+  display: block;
+  color: var(--text-muted, inherit);
+  font-size: 12px;
+}

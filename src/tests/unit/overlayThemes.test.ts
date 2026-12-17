@@ -11,6 +11,7 @@ describe('overlay themes', () => {
         [
             '<option value="dark">Dark Rail</option>',
             '<option value="dark-slim">Dark Rail Slim</option>',
+            '<option value="clean-rank">Clean Rank</option>',
             '<option value="rank-focus">Rank Focus</option>'
         ].forEach((expectedMarkup) => {
             assert.ok(
@@ -21,7 +22,7 @@ describe('overlay themes', () => {
     });
 
     it('ships dark overlay files with the standard overlay endpoints', () => {
-        ['dark.html', 'dark-slim.html', 'rank-focus.html'].forEach((fileName) => {
+        ['dark.html', 'dark-slim.html', 'rank-focus.html', 'clean-rank.html'].forEach((fileName) => {
             const html = fs.readFileSync(path.join(overlaysDir, fileName), 'utf8');
 
             assert.ok(html.includes('/api/overlay/data/${TOKEN}'), `${fileName} should fetch overlay data`);
@@ -29,6 +30,23 @@ describe('overlay themes', () => {
             assert.ok(html.includes('IS_PREVIEW'), `${fileName} should support preview mode`);
             assert.ok(html.includes('applyVisibility'), `${fileName} should support field visibility`);
         });
+    });
+
+    it('exposes Clean Rank with a token-free sample preview and rank artwork', () => {
+        const reactApi = fs.readFileSync(path.join(process.cwd(), 'frontend-react/src/api/overlay.ts'), 'utf8');
+        const dashboard = fs.readFileSync(path.join(process.cwd(), 'frontend-react/src/features/dashboard/Overlays.tsx'), 'utf8');
+        const widget = fs.readFileSync(path.join(overlaysDir, 'clean-rank.html'), 'utf8');
+        assert.ok(reactApi.includes("value: 'clean-rank'"));
+        assert.ok(dashboard.includes("'/overlays/clean-rank.html?preview=true'"));
+        assert.ok(widget.includes('IS_PREVIEW ? sample : read('));
+        assert.ok(widget.includes('League_Ruby.png'));
+        assert.ok(widget.includes('name="referrer" content="no-referrer"'));
+        const fonts = [...widget.matchAll(/url\("(fonts\/[^"]+\.woff2)"\)/g)];
+        assert.ok(fonts.length > 0);
+        for (const [, file] of fonts) assert.ok(fs.existsSync(path.join(overlaysDir, file)));
+        for (const field of ['hideName', 'hideRank', 'hideScore', 'hideSession']) {
+            assert.ok(widget.includes('visibility.' + field));
+        }
     });
 
     it('renders the rank focus theme with an oversized rank icon integrated into the rail', () => {

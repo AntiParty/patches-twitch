@@ -14,6 +14,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 8px;
 }
 .previewBox {
@@ -44,7 +46,7 @@
 
 .settingsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -52,14 +54,14 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  background: var(--bg-app);
+  background: var(--bg-input);
   border: 1px solid var(--border);
-  padding: 8px 12px;
+  padding: 6px 10px;
   border-radius: 6px;
 }
 .colorInput {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border: none;
   background: none;
   cursor: pointer;
@@ -96,7 +98,7 @@
 
 .tip {
   margin-top: 12px;
-  background: var(--primary-soft);
+  background: var(--bg-app);
   padding: 12px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -104,10 +106,56 @@
 .tip h3 {
   font-size: 13px;
   margin: 0 0 4px;
-  color: var(--primary);
+  color: var(--text-main);
 }
 .tip p {
   margin: 0;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.cleanPreview {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  background: repeating-conic-gradient(#282930 0 25%, #212229 0 50%) 0 0 / 30px 30px;
+  padding: 12px;
+}
+.swatches {
+  display: flex;
+  gap: 7px;
+}
+.swatches button {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+}
+.swatches button[aria-pressed=true] { outline: 1px solid white; outline-offset: 2px; }
+.colorWrap:has(.swatches) { flex-wrap: wrap; gap: 8px; }
+.presets {
+  display: flex;
+  background: var(--bg-app);
+  border-radius: 8px;
+  padding: 3px;
+}
+.presets button {
+  color: var(--text-muted);
+  font: 500 13px var(--font);
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.presets button:hover { color: var(--text-main); }
+.presets button[aria-pressed=true] { background: var(--bg-hover); color: white; }
+.urlRow input { min-width: 0; }
+.settingsGrid select { min-height: 40px; }
+.toggle input { accent-color: var(--cream); width: 16px; height: 16px; }
+@media (max-width: 600px) {
+  .cleanPreview { height: 132px; padding: 6px; }
+  .toggles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

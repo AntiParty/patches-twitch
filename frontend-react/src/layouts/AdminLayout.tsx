@@ -4,12 +4,13 @@
  * (requireAdmin) in the router; the backend remains the real authority.
  * Admin views are migrated in Phase 9.
  */
-import { Outlet } from 'react-router-dom'
+import { useLayoutEffect, useRef } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar, type SidebarItem } from '@/components/navigation/Sidebar'
 import { Logo } from '@/components/layout/Logo'
 import { UserProfile } from '@/components/layout/UserAvatar'
 import { useAuth } from '@/hooks/useAuth'
-import styles from './DashboardLayout.module.css'
+import styles from './AdminLayout.module.css'
 
 const ADMIN_ITEMS: SidebarItem[] = [
   { label: 'Overview', icon: 'fas fa-gauge-high', to: '/admin', end: true },
@@ -33,14 +34,23 @@ const STAFF_ITEMS: SidebarItem[] = ADMIN_ITEMS
 
 export function AdminLayout() {
   const { user, isAdmin } = useAuth()
+  const { pathname } = useLocation()
+  const main = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    main.current?.scrollTo(0, 0)
+    window.scrollTo(0, 0)
+  }, [pathname])
+
   return (
     <div className={styles.container}>
       <Sidebar
+        collapsible
+        key={pathname}
         items={isAdmin ? ADMIN_ITEMS : STAFF_ITEMS}
         logo={<Logo to={isAdmin ? '/admin' : '/admin/trolls'} />}
         footer={user && <UserProfile name={user.username} role={user.role} />}
       />
-      <main className={styles.main}>
+      <main ref={main} className={styles.main}>
         <Outlet />
       </main>
     </div>

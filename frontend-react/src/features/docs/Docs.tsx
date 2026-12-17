@@ -3,16 +3,15 @@
  * reference (account management, custom commands, variable references,
  * predictions, utility commands). Public, rendered under AppLayout.
  */
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import styles from './Docs.module.css'
 
 const NAV = [
-  { group: 'Getting Started', links: [['overview', 'Overview'], ['linking', 'Account Management']] },
+  { group: 'Getting Started', links: [['overview', 'Overview'], ['commands', 'All commands'], ['linking', 'Account Management']] },
   { group: 'Configuration', links: [['customizing', 'Customizing Commands']] },
   {
     group: 'Command Reference',
     links: [
-      ['commands', 'All Commands'],
       ['rank-vars', '!rank'],
       ['record-vars', '!record'],
       ['peak-vars', '!peak'],
@@ -20,9 +19,9 @@ const NAV = [
       ['tracker-vars', '!tracker'],
       ['drops-cmd', '!drops'],
       ['goals', '!goal'],
-      ['predict', '!predict'],
       ['top500', '!top500'],
       ['top10k', '!top10k'],
+      ['predict', '!predict'],
       ['predictions', 'Predictions'],
     ],
   },
@@ -61,18 +60,40 @@ const COMMANDS: { name: string; aliases: string[]; who: string; desc: string }[]
   { name: 'predict', aliases: ['cutoff', 'safe'], who: 'Testers', desc: 'Forecasts a future Top 500 cutoff from historical trends.' },
 ]
 
+const audiences = [...new Set(COMMANDS.map(command => command.who))]
+
 export function Docs() {
+  const [search, setSearch] = useState('')
+  const [audience, setAudience] = useState('')
+  const [active, setActive] = useState('overview')
+  const query = search.trim().toLowerCase().replace(/^!/, '')
+  const matches = COMMANDS.filter(c =>
+    (!audience || c.who === audience) &&
+    [c.name, ...c.aliases, c.desc].some(value => value.toLowerCase().includes(query)))
+
+  useEffect(() => {
+    const sections = Array.from(document.querySelectorAll<HTMLElement>('#overview, article section[id]'))
+    function trackSection() {
+      const current = sections.filter(el => el.getBoundingClientRect().top <= 156).pop()
+      setActive(current?.id ?? 'overview')
+    }
+    document.getElementById(location.hash.slice(1))?.scrollIntoView()
+    trackSection()
+    window.addEventListener('scroll', trackSection, { passive: true })
+    return () => window.removeEventListener('scroll', trackSection)
+  }, [])
+
   return (
     <div className={styles.layout}>
       <aside className={styles.sidebar}>
-        <nav>
+        <nav aria-label="Documentation">
           {NAV.map((g) => (
             <div className={styles.navGroup} key={g.group}>
               <h4>{g.group}</h4>
               <ul>
                 {g.links.map(([id, label]) => (
                   <li key={id}>
-                    <a className={styles.navLink} href={`#${id}`}>{label}</a>
+                    <a className={styles.navLink} aria-current={active === id ? "location" : undefined} href={`#${id}`}>{label}</a>
                   </li>
                 ))}
               </ul>
@@ -87,51 +108,61 @@ export function Docs() {
         </nav>
       </aside>
 
-      <main>
+      <select className={styles.jump} aria-label="Jump to section" value={active}
+        onChange={event => { location.hash = event.target.value }}>
+        {NAV.map(group => <optgroup key={group.group} label={group.group}>
+          {group.links.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </optgroup>)}
+      </select>
+      <article>
         <header className={styles.header}>
-          <div className={styles.breadcrumbs}>
-            <span>Documentation</span>
-            <span>›</span>
-            <span style={{ color: 'var(--text-main)' }}>Bot Commands</span>
-          </div>
           <h1 id="overview">Bot commands</h1>
           <p className={styles.subtitle}>
-            Every chat command, who can use it, and the variables you can put in custom responses.
+            Find commands for your Twitch channel or type <code>!help</code> followed by a command name in chat.
           </p>
         </header>
 
-        <Section id="commands" title="All Commands">
-          <p>
-            Every public chat command. Use <code>!help &lt;command&gt;</code> in chat for a quick summary.
-          </p>
+        <Section id="commands" title="Command directory">
+          <div className={styles.filters}>
+            <input type="search" aria-label="Search commands" placeholder="Search commands or aliases"
+              value={search} onChange={e => setSearch(e.target.value)} />
+            <select aria-label="Command access" value={audience} onChange={e => setAudience(e.target.value)}>
+              <option value="">All access levels</option>
+              {audiences.map(who => <option key={who}>{who}</option>)}
+            </select>
+          </div>
+          <p role="status">{matches.length} of {COMMANDS.length} commands</p>
+          {!matches.length && <button type="button" className="btn btn-ghost"
+            onClick={() => { setSearch(''); setAudience('') }}>Clear filters</button>}
+          {matches.length > 0 &&
           <div className={styles.tableWrapper}>
             <table className={styles.table}>
               <thead>
                 <tr>
                   <th>Command</th>
                   <th>Aliases</th>
-                  <th>Who can use</th>
+                  <th>Access</th>
                   <th>Description</th>
                 </tr>
               </thead>
               <tbody>
-                {COMMANDS.map((c) => (
+                {matches.map((c) => (
                   <tr key={c.name} id={'cmd-' + c.name} className={styles.cmdRow}>
                     <td><code>!{c.name}</code></td>
-                    <td>
+                    <td data-label="Aliases">
                       {c.aliases.length
                         ? c.aliases.map((a, i) => (
                             <span key={a}>{i > 0 && ', '}<code>!{a}</code></span>
                           ))
                         : '—'}
                     </td>
-                    <td>{c.who}</td>
+                    <td data-label="Access">{c.who}</td>
                     <td>{c.desc}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </Section>
 
         <Section id="linking" title="Account Management">
@@ -141,8 +172,8 @@ export function Docs() {
           </p>
           <CmdTable
             rows={[
-              [<code>!link &lt;FinalsName#1234&gt;</code>, 'Links your THE FINALS account to the bot.'],
-              [<code>!unlink</code>, 'Removes the link to your account.'],
+              ['!link <FinalsName#1234>', 'Links your THE FINALS account to the bot.'],
+              ['!unlink', 'Removes the link to your account.'],
             ]}
           />
         </Section>
@@ -242,9 +273,9 @@ export function Docs() {
           <p>The <code>!goal</code> system helps you track progress toward a specific leaderboard position.</p>
           <CmdTable
             rows={[
-              [<code>!goal &lt;rank&gt;</code>, <>Set a target rank (e.g. <code>!goal 100</code>)</>],
-              [<code>!goal</code>, 'Display current goal progress & percentage.'],
-              [<code>!goal remove</code>, 'Clear your current active goal.'],
+              ['!goal <rank>', <>Set a target rank (e.g. <code>!goal 100</code>)</>],
+              ['!goal', 'Display current goal progress & percentage.'],
+              ['!goal remove', 'Clear your current active goal.'],
             ]}
           />
         </Section>
@@ -334,9 +365,9 @@ export function Docs() {
           <p>Standard commands for interacting with the bot and discovering available features.</p>
           <CmdTable
             rows={[
-              [<code>!help</code>, 'Lists the public commands.'],
-              [<code>!help [command]</code>, 'Shows the description, usage, and docs link for a specific command.'],
-              [<code>!ping</code>, 'Check if the bot is responsive and view latency.'],
+              ['!help', 'Lists the public commands.'],
+              ['!help [command]', 'Shows the description, usage, and docs link for a specific command.'],
+              ['!ping', 'Check if the bot is responsive and view latency.'],
             ]}
           />
         </Section>
@@ -348,7 +379,7 @@ export function Docs() {
             <i className="fa-brands fa-discord" /> Join Discord Server
           </a>
         </footer>
-      </main>
+      </article>
     </div>
   )
 }
@@ -364,7 +395,7 @@ function Section({ id, tag, premium, title, children }: { id: string; tag?: stri
   )
 }
 
-function CmdTable({ head = ['Command', 'Description'], rows }: { head?: [string, string]; rows: [ReactNode, ReactNode][] }) {
+function CmdTable({ head = ['Command', 'Description'], rows }: { head?: [string, string]; rows: [string, ReactNode][] }) {
   return (
     <div className={styles.tableWrapper}>
       <table className={styles.table}>
@@ -377,7 +408,7 @@ function CmdTable({ head = ['Command', 'Description'], rows }: { head?: [string,
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>
-              <td>{r[0]}</td>
+              <td>{r[0].startsWith('!') ? <code>{r[0]}</code> : r[0]}</td>
               <td>{r[1]}</td>
             </tr>
           ))}

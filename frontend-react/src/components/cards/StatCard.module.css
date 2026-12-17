@@ -24,7 +24,7 @@
 }
 
 .value {
-  font-size: 28px;
+  font-size: var(--stat-size, 28px);
   font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--text-main);

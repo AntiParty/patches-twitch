@@ -123,7 +123,7 @@ export function Overview() {
     <>
       <PageHeader
         title="Live operations"
-        subtitle={`Observed ${new Date(data.observedAt).toLocaleTimeString()}`}
+        subtitle={`Updated ${new Date(data.observedAt).toLocaleTimeString()}`}
         actions={
           <>
             <div className={styles.rangeSelect}>
@@ -134,7 +134,7 @@ export function Overview() {
         }
       />
 
-      <div className={styles.statGrid}>
+      <div className={`${styles.statGrid} ${styles.overviewStats}`}>
         <StatCard label="Channels connected" value={fmt(data.channels.connected)} hint={`of ${fmt(data.channels.expected)} expected`} icon="fas fa-tv" to="/admin/channels" />
         <StatCard label="Reconnecting" value={fmt(data.channels.reconnecting)} icon="fas fa-rotate" tone={data.channels.reconnecting > 0 ? 'warning' : undefined} to="/admin/health" />
         <StatCard
@@ -158,7 +158,7 @@ export function Overview() {
 
       <div className={styles.opColumns}>
         <div className={styles.opStack}>
-          <Card title="Chat throughput" subtitle="Messages in / out, last 6 hours (15-minute buckets)">
+          <Card title="Chat throughput" subtitle="Incoming and outgoing messages every 15 minutes over the last 6 hours">
             <div className={styles.chartBox}>
               {hasThroughput ? (
                 <AreaChart data={throughput} config={throughputConfig} bloom="aura">
@@ -193,9 +193,9 @@ export function Overview() {
           </Card>
         </div>
         <div className={styles.opStack}>
-          <Card title="Needs attention" subtitle="Awaiting you, and recent problems">
+          <Card title="Needs attention" subtitle="Pending reviews and recent issues">
             {allClear ? (
-              <p className={styles.quietLine}>Nothing needs you right now</p>
+              <p className={styles.quietLine}>No pending reviews or recent issues.</p>
             ) : (
               <div className={styles.attentionList}>
                 {pendingBalance > 0 && (
@@ -246,7 +246,7 @@ export function Overview() {
             <Link to="/admin/audit" className={styles.cardFooterLink}>View audit log</Link>
           </Card>
 
-          <Card title="Services" subtitle="Dependencies the bot relies on">
+          <Card title="Services" subtitle="EventSub and leaderboard health">
             <div className={styles.serviceList}>
               <div className={styles.serviceRow}>
                 <span>EventSub conduit</span>

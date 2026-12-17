@@ -1,6 +1,6 @@
 /*
  * Infinite streamer marquee — featured channels with partner badges.
- * Contained width; edge fade; paused on hover; static under reduced motion.
+ * Contained width; edge fade; paused on hover; static on wide screens and under reduced motion.
  */
 import type { CSSProperties } from 'react'
 import styles from './Landing.module.css'
@@ -12,7 +12,7 @@ export type FeaturedStreamer = {
 }
 
 /** Curated large channels that use FinalsRS. */
-export const FEATURED_STREAMERS: FeaturedStreamer[] = [
+const FEATURED_STREAMERS: FeaturedStreamer[] = [
   { login: 'ekazoko', display: 'Ekazoko', partner: true },
   { login: 'ks_rachel', display: 'ks_rachel', partner: false },
   { login: 'jukerfps', display: 'JukerFPS', partner: true },
@@ -42,11 +42,12 @@ function PartnerBadge() {
   )
 }
 
-function StreamerChip({ s }: { s: FeaturedStreamer }) {
+function StreamerChip({ s, hidden }: { s: FeaturedStreamer; hidden?: boolean }) {
   return (
     <a
       className={styles.streamerChip}
       href={`https://twitch.tv/${s.login}`}
+      tabIndex={hidden ? -1 : undefined}
       target="_blank"
       rel="noopener noreferrer"
     >
@@ -92,7 +93,7 @@ function StreamerRow({
     <ul className={styles.marqueeGroup} aria-hidden={ariaHidden || undefined}>
       {streamers.map((s, i) => (
         <li key={`${prefix}-${s.login}-${i}`} className={styles.marqueeItem}>
-          <StreamerChip s={s} />
+          <StreamerChip s={s} hidden={ariaHidden} />
         </li>
       ))}
     </ul>

@@ -6,7 +6,7 @@
  *  - actions (onClick)
  * Markup/classes mirror the legacy dashboard sidebar.
  */
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
 import styles from './Sidebar.module.css'
 
@@ -29,15 +29,25 @@ export interface SidebarItem {
 }
 
 interface SidebarProps {
+  collapsible?: boolean
   items: SidebarItem[]
   logo?: ReactNode
   footer?: ReactNode
 }
 
-export function Sidebar({ items, logo, footer }: SidebarProps) {
+export function Sidebar({ items, logo, footer, collapsible }: SidebarProps) {
+  const [open, setOpen] = useState(false)
   return (
-    <aside className={styles.sidebar}>
-      {logo}
+    <aside className={`${styles.sidebar} ${collapsible ? styles.collapsible : ''}`} data-open={open}>
+      {collapsible ? (
+        <div className={styles.brandRow}>
+          {logo}
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <i className={open ? 'fas fa-xmark' : 'fas fa-bars'} aria-hidden="true" />
+            Admin menu
+          </button>
+        </div>
+      ) : logo}
 
       <ul className={styles.navMenu}>
         {items.map((item, i) => (

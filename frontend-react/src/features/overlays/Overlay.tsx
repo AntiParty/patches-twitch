@@ -38,13 +38,6 @@ const fmt = (n: number) => Number(n).toLocaleString()
 
 export function Overlay() {
   const { theme = 'minimal' } = useParams()
-  const [params] = useSearchParams()
-  const token = params.get('token') || ''
-
-  const [data, setData] = useState<OverlayData | null>(null)
-  const [config, setConfig] = useState<OverlayConfig | null>(null)
-  const dataRef = useRef<HTMLDivElement>(null)
-
   // Transparent background for OBS browser source.
   useEffect(() => {
     const prevBody = document.body.style.background
@@ -57,6 +50,21 @@ export function Overlay() {
       if (root) root.style.background = prevRoot ?? ''
     }
   }, [])
+
+  if (theme === 'clean-rank') {
+    return <iframe title="Clean Rank" src={`/overlays/clean-rank.html${window.location.search}`}
+      style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', border: 0 }} />
+  }
+  return <StandardOverlay theme={theme} />
+}
+
+function StandardOverlay({ theme }: { theme: string }) {
+  const [params] = useSearchParams()
+  const token = params.get('token') || ''
+
+  const [data, setData] = useState<OverlayData | null>(null)
+  const [config, setConfig] = useState<OverlayConfig | null>(null)
+  const dataRef = useRef<HTMLDivElement>(null)
 
   // Poll data + config.
   useEffect(() => {

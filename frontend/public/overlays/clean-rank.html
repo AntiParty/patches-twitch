@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clean Rank · FinalsRS</title>
+  <meta name="referrer" content="no-referrer">
+  <style>
+    @font-face {
+      font-family: Orbitron;
+      src: url("fonts/orbitron-latin-wght-normal.woff2") format("woff2");
+      font-weight: 400 900;
+    }
+    @font-face {
+      font-family: Barlow;
+      src: url("fonts/barlow-semi-condensed-latin-700-normal.woff2") format("woff2");
+      font-weight: 700;
+    }
+    @font-face {
+      font-family: Barlow;
+      src: url("fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2");
+      font-weight: 500;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      color: #fff;
+      font: 700 18px/1 Barlow, sans-serif;
+      text-transform: uppercase;
+    }
+    #source {
+      --accent: #e62038;
+      position: absolute;
+      display: flex;
+      align-items: center;
+      width: max-content;
+      min-height: 112px;
+      transform-origin: top left;
+    }
+    .preview { display: grid; height: 100vh; place-items: center; }
+    .preview #source { transform-origin: center; }
+    #emblem {
+      z-index: 1;
+      width: 126px;
+      height: 126px;
+      margin: -7px -7px;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 3px #0006);
+    }
+    #board {
+      display: grid;
+      grid-template-columns: auto auto;
+      justify-content: start;
+      align-items: center;
+      row-gap: 5px;
+      padding: 8px 22px;
+      white-space: nowrap;
+      border-radius: 12px;
+      background: #101115ed;
+    }
+    #emblem:not([hidden]) + #board {
+      margin-left: -80px;
+      padding-left: 88px;
+      background: linear-gradient(90deg, transparent, #101115ef 22%, #101115e8);
+      background-image: radial-gradient(ellipse 100px 70px at 60px center, color-mix(in srgb, var(--accent) 20%, transparent), transparent),
+                        linear-gradient(90deg, transparent, #101115ef 22%, #101115e8);
+      border-radius: 0 22px 12px 0;
+    }
+    #rank, #player { grid-column: 1 / -1; }
+    #rank {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font: 900 24px/1.1 Orbitron, sans-serif;
+    }
+    #league { transform: skewX(-12deg); transform-origin: bottom left; }
+    #tier {
+      font: 700 15px/1 Barlow, sans-serif;
+      letter-spacing: .07em;
+      color: #ff788a;
+      color: color-mix(in srgb, var(--accent) 55%, white);
+    }
+    #standing, #details, #score {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      font-size: 24px;
+    }
+    #standing small, #unit {
+      font-size: 15px;
+      letter-spacing: .04em;
+      color: #bec1ca;
+    }
+    #standing:not([hidden]) + #details {
+      margin-left: 14px;
+      padding-left: 14px;
+      background: linear-gradient(#ffffff38, #ffffff38) left center / 1px 16px no-repeat;
+    }
+    #details { gap: 12px; }
+    #board.wide #details { gap: 22px; }
+    #board.wide #standing:not([hidden]) + #details { margin-left: 24px; padding-left: 24px; }
+    #change { font-size: 19px; color: #c6c9d0; }
+    #change.gain { color: #86e8b2; }
+    #change.loss { color: #ff9292; }
+    #player {
+      max-width: 224px;
+      font-weight: 500;
+      font-size: 16px;
+      line-height: 1.15;
+      letter-spacing: .015em;
+      color: #c8cad2;
+      text-transform: none;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #tag { color: #a5a9b4; margin-left: 1px; }
+    #rank[hidden] ~ #player { font-size: 18px; }
+    #score[hidden] + #change::after { content: " RS"; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main id="source" aria-label="Ranked session" hidden>
+    <img id="emblem" alt="" hidden>
+    <div id="board">
+      <div id="rank"><span id="league"></span><span id="tier" hidden>Top 500</span></div>
+      <div id="standing"><small>Rank</small><span id="position"></span></div>
+      <div id="details">
+        <div id="score"><span id="points"></span><span id="unit">RS</span></div>
+        <span id="change" aria-label="Session change"></span>
+      </div>
+      <div id="player"><span id="name"></span><span id="tag"></span></div>
+    </div>
+  </main>
+  <script>
+    const RANK_ICONS = {
+      'Bronze 4': 'https://www.thefinals.wiki/w/images/d/da/League_Bronze_4.png',
+      'Bronze 3': 'https://www.thefinals.wiki/w/images/4/43/League_Bronze_3.png',
+      'Bronze 2': 'https://www.thefinals.wiki/w/images/6/60/League_Bronze_2.png',
+      'Bronze 1': 'https://www.thefinals.wiki/w/images/8/84/League_Bronze_1.png',
+      'Silver 4': 'https://www.thefinals.wiki/w/images/d/d4/League_Silver_4.png',
+      'Silver 3': 'https://www.thefinals.wiki/w/images/1/1f/League_Silver_3.png',
+      'Silver 2': 'https://www.thefinals.wiki/w/images/0/0e/League_Silver_2.png',
+      'Silver 1': 'https://www.thefinals.wiki/w/images/b/b3/League_Silver_1.png',
+      'Gold 4': 'https://www.thefinals.wiki/w/images/2/27/League_Gold_4.png',
+      'Gold 3': 'https://www.thefinals.wiki/w/images/9/9f/League_Gold_3.png',
+      'Gold 2': 'https://www.thefinals.wiki/w/images/1/15/League_Gold_2.png',
+      'Gold 1': 'https://www.thefinals.wiki/w/images/8/8d/League_Gold_1.png',
+      'Platinum 4': 'https://www.thefinals.wiki/w/images/8/85/League_Platinum_4.png',
+      'Platinum 3': 'https://www.thefinals.wiki/w/images/2/2c/League_Platinum_3.png',
+      'Platinum 2': 'https://www.thefinals.wiki/w/images/c/cd/League_Platinum_2.png',
+      'Platinum 1': 'https://www.thefinals.wiki/w/images/7/7a/League_Platinum_1.png',
+      'Diamond 4': 'https://www.thefinals.wiki/w/images/c/c4/League_Diamond_4.png',
+      'Diamond 3': 'https://www.thefinals.wiki/w/images/b/b5/League_Diamond_3.png',
+      'Diamond 2': 'https://www.thefinals.wiki/w/images/b/b3/League_Diamond_2.png',
+      'Diamond 1': 'https://www.thefinals.wiki/w/images/2/2c/League_Diamond_1.png',
+      'Ruby': 'https://www.thefinals.wiki/w/images/8/81/League_Ruby.png',
+      'Unranked': 'https://www.thefinals.wiki/w/images/d/d4/League_Unranked.png',
+    };
+
+    const params = new URLSearchParams(location.search);
+    const TOKEN = encodeURIComponent(params.get('token') || '');
+    const IS_PREVIEW = params.get('preview') === 'true';
+    const byId = id => document.getElementById(id);
+    const source = byId('source');
+    const number = new Intl.NumberFormat('en-US');
+    const sample = { playerName: 'nightshift#3072', league: 'Ruby', rank: 1, rankScore: 68420, sessionChange: 640 };
+
+    function fit() {
+      if (source.hidden) return;
+      const scale = Math.min(1, innerWidth / source.offsetWidth, innerHeight / source.offsetHeight);
+      source.style.transform = 'scale(' + scale + ')';
+    }
+
+    function applyVisibility(config) {
+      const visibility = config.layout?.visibility || {};
+      byId('rank').hidden = !!visibility.hideRank;
+      byId('player').hidden = !!visibility.hideName;
+      byId('score').hidden = !!visibility.hideScore;
+      byId('change').hidden = !!visibility.hideSession;
+      byId('details').hidden = byId('score').hidden && byId('change').hidden;
+      source.hidden = byId('rank').hidden && byId('player').hidden && byId('details').hidden;
+      byId('board').classList.toggle('wide', config.layout?.mode === 'wide');
+      if (/^#[0-9a-f]{6}$/i.test(config.primaryColor)) {
+        source.style.setProperty('--accent', config.primaryColor);
+      }
+    }
+
+    const emblem = byId('emblem');
+    emblem.onload = () => { emblem.hidden = byId('rank').hidden; };
+    emblem.onerror = () => { emblem.hidden = true; };
+
+    function render(data, config) {
+      applyVisibility(config);
+      const change = Number(data.sessionChange) || 0;
+      const name = data.playerName || '';
+      const tag = name.match(/#\d+$/)?.[0] || '';
+      const league = data.league || 'Unranked';
+      const rank = Number(data.rank);
+      const ranked = Number.isInteger(rank) && rank > 0;
+      byId('league').textContent = league;
+      byId('tier').hidden = !ranked || rank > 500;
+      byId('standing').hidden = byId('rank').hidden || !ranked;
+      byId('position').textContent = ranked ? '#' + number.format(rank) : '';
+
+      const icon = Object.hasOwn(RANK_ICONS, league) ? RANK_ICONS[league] : RANK_ICONS.Unranked;
+      if (byId('rank').hidden) {
+        emblem.hidden = true;
+      } else if (emblem.src !== icon || (emblem.complete && !emblem.naturalWidth)) {
+        emblem.hidden = true;
+        emblem.src = icon;
+      } else {
+        emblem.hidden = !emblem.naturalWidth;
+      }
+      byId('name').textContent = name.slice(0, name.length - tag.length);
+      byId('tag').textContent = tag;
+      byId('points').textContent = number.format(data.rankScore);
+      byId('change').textContent = (change > 0 ? '+' : '') + number.format(change);
+      byId('change').className = change > 0 ? 'gain' : change < 0 ? 'loss' : '';
+      fit();
+    }
+
+    async function read(url) {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) throw response;
+      return response.json();
+    }
+
+    async function refresh() {
+      try {
+        const [data, config] = await Promise.all([
+          IS_PREVIEW ? sample : read(`/api/overlay/data/${TOKEN}`),
+          TOKEN ? read(`/api/overlay/config/${TOKEN}`) : {},
+        ]);
+        render(data, config);
+      } catch (error) {
+        // Keep the last good frame during a network hiccup, but clear revoked sources.
+        if ([401, 403, 404].includes(error.status)) source.hidden = true;
+      }
+      if (!IS_PREVIEW) setTimeout(refresh, 10000);
+    }
+
+    if (IS_PREVIEW) {
+      document.body.classList.add('preview');
+      window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === parent && event.data?.type === 'clean-rank-preview') {
+          render(sample, event.data.config);
+        }
+      });
+    }
+    new ResizeObserver(fit).observe(source);
+    window.addEventListener('resize', fit);
+    if (TOKEN || IS_PREVIEW) refresh();
+  </script>
+</body>
+</html>

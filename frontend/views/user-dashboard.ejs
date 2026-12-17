@@ -3034,14 +3034,7 @@
               <div class="overlay-preview-container" style="height: 200px">
                 <iframe id="overlay-preview-iframe" src="about:blank"></iframe>
               </div>
-              <p
-                style="
-                  font-size: 11px;
-                  color: var(--text-muted);
-                  margin-top: 6px;
-                  text-align: center;
-                "
-              >
+              <p id="overlay-size-note" style="font-size: 12px; color: var(--text-muted); text-align: center">
                 Use 400x300 in OBS for best results
               </p>
             </div>
@@ -3082,6 +3075,7 @@
                   <option value="minimal">Minimal Shard</option>
                   <option value="dark">Dark Rail</option>
                   <option value="dark-slim">Dark Rail Slim</option>
+                  <option value="clean-rank">Clean Rank</option>
                   <option value="rank-focus">Rank Focus</option>
                   <option value="neon">Neon Glow</option>
                   <option value="glass">Glass Morphism</option>
@@ -4957,6 +4951,9 @@
           const origin = window.location.origin;
           const theme = themeSelect ? themeSelect.value : "minimal";
           const overlayFile = `${theme}.html`;
+          document.getElementById("overlay-size-note").textContent = theme === "clean-rank"
+            ? "Use a 480 × 112 browser source in OBS"
+            : "Use 400x300 in OBS for best results";
 
           const url = `${origin}/overlays/${overlayFile}?token=${overlayToken}&preview=true&t=${Date.now()}`;
           urlInput.value = `${origin}/overlays/${overlayFile}?token=${overlayToken}`;

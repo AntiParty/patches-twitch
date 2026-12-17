@@ -21,6 +21,7 @@ export const overlayApi = {
 }
 
 export const OVERLAY_THEMES = [
+  { value: 'clean-rank', label: 'Clean Rank' },
   { value: 'minimal', label: 'Minimal Shard' },
   { value: 'dark', label: 'Dark Rail' },
   { value: 'dark-slim', label: 'Dark Rail Slim' },

@@ -91,3 +91,38 @@
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
+
+.collapsible { scrollbar-width: thin; }
+.collapsible .navItem.active {
+  color: #e0ceff;
+  background: var(--primary-soft);
+  box-shadow: none;
+}
+.collapsible .navItem.active i { color: var(--primary); }
+.brandRow { display: flex; align-items: center; justify-content: space-between; }
+.brandRow button { display: none; }
+@media (max-width: 860px) {
+  .collapsible {
+    height: auto;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    max-height: 85dvh;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+  }
+  .brandRow button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-main);
+    font: 500 14px var(--font);
+    border-radius: 8px;
+    background: var(--bg-hover);
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+  }
+  .collapsible[data-open=false] :is(.navMenu, .footer) { display: none; }
+  .collapsible .navItem { min-height: 42px; }
+}

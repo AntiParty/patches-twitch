@@ -1,8 +1,3 @@
-/*
- * Top navigation. On the landing page: floating centered pill cluster
- * over the cinematic hero. Elsewhere: standard sticky bar. Below 720px the
- * page links collapse into a menu button.
- */
 import { useCallback, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { MotionConfig, motion } from 'motion/react'
@@ -38,7 +33,7 @@ export function Navbar({ links = DEFAULT_LINKS }: { links?: NavLinkDef[] }) {
   return (
     <MotionConfig reducedMotion="user" transition={MORPH}>
     <nav ref={navRef} className={`${styles.topnav} ${isLanding ? styles.landing : ''}`}>
-      <motion.div layout className={styles.surface} style={{ borderRadius: isLanding ? 999 : 0 }}>
+      <motion.div layout className={styles.surface}>
       <div className={styles.inner}>
         <motion.div layout="position" className={styles.brandWrap}>
         <Link to="/" className={styles.brand} onClick={closeMenu}>

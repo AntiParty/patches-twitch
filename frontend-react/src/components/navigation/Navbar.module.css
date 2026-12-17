@@ -81,85 +81,39 @@
   background: var(--bg-hover);
 }
 
-/* Landing: floating centered pill */
+/* Align the landing navigation with the hero. */
 .landing {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
   height: auto;
-  padding: 16px 12px 0;
-  pointer-events: none;
-  z-index: 60;
+  padding: 22px 5% 0;
 }
 
 .landing .surface {
-  pointer-events: auto;
-  width: auto;
+  max-width: 1080px;
+  padding: 0;
   height: auto;
-  max-width: calc(100vw - 24px);
-  padding: 5px;
-  background: rgba(18, 18, 18, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
-  overflow: hidden;
+  background: transparent;
+  border: 0;
 }
 
-.landing .inner {
-  width: auto;
-  max-width: 100%;
-  gap: 2px;
-  justify-content: center;
-  flex-wrap: nowrap;
-}
-
-.landing .brand {
-  padding: 6px 10px 6px 8px;
-  border-radius: 999px;
-  color: rgba(242, 239, 232, 0.92);
-  font-weight: 600;
-  font-size: 13px;
-  gap: 7px;
-}
-.landing .brand:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #f2efe8;
-}
-.landing .brand img {
-  width: 18px;
-  height: 18px;
-}
-
-.landing .links {
-  gap: 1px;
-}
-
-.landing .navLink {
-  color: rgba(242, 239, 232, 0.55);
-  padding: 7px 11px;
-  font-size: 12.5px;
-}
-.landing .navLink:hover {
-  color: #f2efe8;
-  background: rgba(255, 255, 255, 0.06);
-}
+.landing .brand { color: white; font-size: 20px; letter-spacing: -0.04em; }
+.landing .brand img { width: 32px; height: 32px; }
+.landing .navLink { color: #c2bfca; font-size: 14px; padding: 10px 16px; }
+.landing .navLink:hover { color: white; }
 
 .pillCta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: 38px;
   padding: 0 12px;
-  margin-left: 2px;
+  margin-left: 14px;
   border: none;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: #211f26;
   color: #f2efe8;
-  font: 600 12.5px/1 var(--font);
+  font: 600 14px/1 var(--font);
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
@@ -259,7 +213,6 @@
   }
 
   .landing .brandName {
-    /* keep name on mobile so pill still reads as FinalsRS when links hide */
     display: inline;
   }
 

@@ -1,0 +1,26 @@
+.container {
+  --primary: #bd96ff;
+  --primary-hover: #d9c0ff;
+  --primary-soft: #9146ff22;
+  --primary-ring: #9146ff55;
+  --bg-app: #09090c;
+  --bg-card: #121217;
+  --bg-sidebar: #0e0e12;
+  --text-muted: #b8b7c3;
+  --text-subtle: #9998a6;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--bg-app);
+  color-scheme: dark;
+}
+.main {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 32px max(24px, (100% - 1440px) / 2) 64px;
+}
+.main > header > :last-child { flex-wrap: wrap; }
+@media (max-width: 860px) {
+  .container { display: block; height: auto; min-height: 100dvh; }
+  .main { overflow: visible; padding: 24px 16px 48px; }
+}

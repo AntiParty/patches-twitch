@@ -16,6 +16,8 @@ import { getIrcLoginResult } from "./ircLoginResult";
 import { createSlidingWindowLimiter } from "./concurrency";
 import { dispatchChatMessage } from "../chat/dispatchChatMessage";
 import { chatSendLimiter, ChatQueueFullError } from "./chatSendLimiter";
+import { chatSendFailure, chatSendOutcome, type ChatSendResult } from "./chatSendOutcome";
+import { TWITCH_HTTP_TIMEOUT_MS } from "./httpTimeouts";
 
 interface IRCClient {
   socket: net.Socket;
@@ -357,7 +359,7 @@ export async function sendChatMessage(
     accessToken: string;
     clientId?: string;
   }
-) {
+): Promise<ChatSendResult> {
   let appAccessToken = customCredentials?.accessToken || process.env.TWITCH_APP_ACCESS_TOKEN;
 
   // If no token is cached in env, try to generate one
@@ -367,7 +369,7 @@ export async function sendChatMessage(
       appAccessToken = await getAppAccessToken();
     } catch (e) {
       logger.error("[ircBot] Failed to generate App Access Token:", e);
-      return;
+      return { status: "rejected", code: "no_token" };
     }
   }
 
@@ -381,7 +383,7 @@ export async function sendChatMessage(
       appAccessToken: !!appAccessToken,
       clientId,
     });
-    return;
+    return { status: "rejected", code: "missing_credentials" };
   }
 
   // Runtime message filtering to protect bot from sending banned content
@@ -418,7 +420,7 @@ export async function sendChatMessage(
         } catch (e) {
           logger.warn('[filter] Failed to send in-chat suppression notice:', e);
         }
-        return;
+        return { status: "rejected", code: "filtered" };
       }
 
       // If the message contains blocked words -> redact them, then send
@@ -429,7 +431,7 @@ export async function sendChatMessage(
     } catch (err: any) {
       // If anything goes wrong with filtering or sending, log and avoid sending potentially unsafe content
       logger.error("[ircBot] Failed to send chat message or message was filtered:", err?.response?.data || err);
-      return;
+      return { status: "rejected", code: "filtered" };
     }
   }
 
@@ -450,7 +452,10 @@ export async function sendChatMessage(
     body.reply_parent_message_id = replyParentId; // 👈 important
   }
 
+  // Set once Twitch answers, so a later failure can't turn a known result into a guess.
+  let answered: ChatSendResult | undefined;
   const postChatMessage = async (payload: any, label: string) => {
+    answered = undefined;
     const resp = await chatSendLimiter.run(broadcasterId, botUserId, () =>
       axios.post(
         "https://api.twitch.tv/helix/chat/messages",
@@ -461,10 +466,12 @@ export async function sendChatMessage(
             "Client-Id": clientId,
             "Content-Type": "application/json",
           },
+          timeout: TWITCH_HTTP_TIMEOUT_MS,
         }
       )
     );
     const result = resp.data?.data?.[0];
+    answered = chatSendOutcome(result);
     logger.info(`[DEBUG] Helix chat send ${label}: ${JSON.stringify(resp.data)}`);
     return result;
   };
@@ -493,18 +500,22 @@ export async function sendChatMessage(
         }
       }
     }
+    return chatSendOutcome(result);
   } catch (err: any) {
     if (err instanceof ChatQueueFullError) {
       logger.warn(`[ircBot] Dropped chat message for broadcaster ${broadcasterId}: send queue is full`);
-      return;
+      return { status: "rejected", code: "queue_full" };
     }
     // If 401 Unauthorized, try refreshing the token once
     if (err.response && err.response.status === 401) {
       logger.warn("[DEBUG] App Access Token expired or invalid (401). Refreshing...");
+      // Until the second post is attempted, Twitch's 401 is the last word.
+      let retrying = false;
       try {
         const newAccessToken = await getAppAccessToken();
         if (newAccessToken) {
           appAccessToken = newAccessToken;
+          retrying = true;
           const result = await postChatMessage(body, "after_token_refresh");
           await clearChatReadinessAfterSuccessfulSend(broadcasterId, result);
           if (result?.is_sent === false) {
@@ -513,15 +524,15 @@ export async function sendChatMessage(
             );
             await alertActionableChatDrop(broadcasterId, result.drop_reason);
           }
-          return;
+          return chatSendOutcome(result);
         }
       } catch (retryErr: any) {
         logger.error("[ircBot] Failed to retry sendChatMessage after token refresh:", retryErr?.response?.data || retryErr);
-        return;
+        return answered ?? chatSendFailure(retrying ? retryErr : err);
       }
     }
     logger.error("[ircBot] Failed to send chat message:", err?.response?.data || err?.message || err);
-    return;
+    return answered ?? chatSendFailure(err);
   }
 }
 

@@ -1202,6 +1202,9 @@ class Giveaway extends Model {
   declare created_at: Date;
   declare drawn_at: Date | null;
   declare closed_at: Date | null;
+  declare round_number: number;
+  declare rerolls_json: string;
+  declare reward_cleanup_json: string;
 }
 
 Giveaway.init(
@@ -1225,6 +1228,9 @@ Giveaway.init(
     created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
     drawn_at: { type: DataTypes.DATE, allowNull: true },
     closed_at: { type: DataTypes.DATE, allowNull: true },
+    round_number: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },
+    rerolls_json: { type: DataTypes.TEXT, allowNull: false, defaultValue: '[]' },
+    reward_cleanup_json: { type: DataTypes.TEXT, allowNull: false, defaultValue: '[]' },
   },
   {
     sequelize,
@@ -1260,6 +1266,7 @@ GiveawayEntry.init(
     timestamps: false,
     indexes: [
       { fields: ['giveaway_id'] },
+      { fields: ['giveaway_id', 'user_id'] },
       { unique: true, fields: ['giveaway_id', 'redemption_id'] },
     ],
   }

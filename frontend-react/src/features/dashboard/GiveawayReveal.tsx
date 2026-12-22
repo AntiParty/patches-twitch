@@ -42,6 +42,12 @@ export function GiveawayReveal({
   const [done, setDone] = useState(false)
   const revealedRef = useRef(false)
   const announcementTimeoutRef = useRef<number | null>(null)
+  const announcedRef = useRef(false)
+  // The parent passes a new function on every poll.
+  const onRevealedRef = useRef(onRevealed)
+  useEffect(() => {
+    onRevealedRef.current = onRevealed
+  }, [onRevealed])
   const reelViewportRef = useRef<HTMLDivElement | null>(null)
   const [reelViewportWidth, setReelViewportWidth] = useState(DEFAULT_REEL_VIEWPORT_WIDTH)
   const [winnerAvatarFailed, setWinnerAvatarFailed] = useState(false)
@@ -69,12 +75,19 @@ export function GiveawayReveal({
     return () => observer.disconnect()
   }, [])
 
+  const announce = useCallback(() => {
+    if (!revealedRef.current || announcedRef.current) return
+    announcedRef.current = true
+    if (announcementTimeoutRef.current !== null) window.clearTimeout(announcementTimeoutRef.current)
+    onRevealedRef.current()
+  }, [])
+
   const completeReveal = useCallback(() => {
     setDone(true)
     if (revealedRef.current) return
     revealedRef.current = true
-    announcementTimeoutRef.current = window.setTimeout(onRevealed, ANNOUNCEMENT_DELAY_MS)
-  }, [onRevealed])
+    announcementTimeoutRef.current = window.setTimeout(announce, ANNOUNCEMENT_DELAY_MS)
+  }, [announce])
 
   useEffect(() => {
     const timeout = window.setTimeout(
@@ -84,22 +97,18 @@ export function GiveawayReveal({
     return () => window.clearTimeout(timeout)
   }, [completeReveal, reduceMotion])
 
-  useEffect(
-    () => () => {
-      if (announcementTimeoutRef.current !== null) {
-        window.clearTimeout(announcementTimeoutRef.current)
-      }
-    },
-    [],
-  )
+  useEffect(() => () => announce(), [announce])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && done) onClose()
+      if (event.key === 'Escape' && done) {
+        announce()
+        onClose()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [done, onClose])
+  }, [announce, done, onClose])
 
   return (
     <motion.div
@@ -209,7 +218,13 @@ export function GiveawayReveal({
 
         <div className={styles.actions}>
           {done ? (
-            <Button icon="fas fa-check" onClick={onClose}>
+            <Button
+              icon="fas fa-check"
+              onClick={() => {
+                announce()
+                onClose()
+              }}
+            >
               Return to giveaway
             </Button>
           ) : (

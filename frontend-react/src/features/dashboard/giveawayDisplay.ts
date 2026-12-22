@@ -1,4 +1,4 @@
-import type { GiveawayEntrant } from '@/types/giveaway'
+import type { Giveaway, GiveawayEntrant } from '@/types/giveaway'
 
 export interface WheelSegment {
   username: string
@@ -71,6 +71,36 @@ export function giveawayWinChance(entrants: GiveawayEntrant[], winner: string): 
 
 export function eligibleEntryTotal(entrants: GiveawayEntrant[]): number {
   return entrants.reduce((total, entrant) => total + Math.max(0, Math.floor(entrant.count)), 0)
+}
+
+/** Viewers who can still be picked: not a current winner and never rerolled. */
+export function eligibleEntrants(
+  entrants: GiveawayEntrant[],
+  { winners, rerolls }: Pick<Giveaway, 'winners' | 'rerolls'>,
+): GiveawayEntrant[] {
+  const drawn = new Set([...winners, ...rerolls].map((record) => record.userId))
+  return entrants.filter((entrant) => !drawn.has(entrant.userId))
+}
+
+/** One line saying how a giveaway was set up. */
+export function describeGiveawaySettings(
+  giveaway: Pick<
+    Giveaway,
+    'type' | 'rewardCost' | 'targetWinnerCount' | 'maxPerUserPerStream' | 'maxPerStream' | 'cooldownSeconds'
+  >,
+): string {
+  if (giveaway.type === 'ticket') return 'Chat, one entry per viewer'
+  const winners = giveaway.targetWinnerCount
+  return [
+    'Channel points',
+    giveaway.rewardCost ? `${giveaway.rewardCost.toLocaleString('en-US')} points per entry` : '',
+    winners > 0 ? `${winners} ${winners === 1 ? 'winner' : 'winners'}` : '',
+    giveaway.maxPerUserPerStream ? `${giveaway.maxPerUserPerStream} per viewer` : '',
+    giveaway.maxPerStream ? `${giveaway.maxPerStream} per stream` : '',
+    giveaway.cooldownSeconds ? `${giveaway.cooldownSeconds}s cooldown` : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 
 /**

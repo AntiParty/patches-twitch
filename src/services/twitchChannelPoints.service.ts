@@ -11,6 +11,7 @@ import { TWITCH_HTTP_TIMEOUT_MS } from '@/util/httpTimeouts';
 import { Channel } from '@/db';
 import { decryptChannelAccessToken, refreshAccessToken } from '@/util/twitchUtils';
 import logger from '@/util/logger';
+import { isActiveReward } from '@/services/giveaway.service';
 import type {
   RecoverableRedemptionStatus,
   TwitchRewardRedemptionPage,
@@ -268,11 +269,13 @@ export async function getRewardRedemptionsPage(
   return parseRewardRedemptionsPage(data);
 }
 
+export type RewardReadResult =
+  | { state: 'found'; snapshot: RewardSnapshot }
+  | { state: 'missing' }
+  | { state: 'unknown' };
+
 /** Read the live reward fields required to recreate it for a clean giveaway round. */
-export async function getRewardSnapshot(
-  channelId: number,
-  rewardId: string,
-): Promise<RewardSnapshot | null> {
+export async function readReward(channelId: number, rewardId: string): Promise<RewardReadResult> {
   try {
     const data = await requestWithRefresh(channelId, async (channel, token) => {
       const res = await axios.get(REWARDS_URL, {
@@ -285,11 +288,36 @@ export async function getRewardSnapshot(
       });
       return res.data;
     });
-    return parseRewardSnapshot(data?.data?.[0]);
+    if (Array.isArray(data?.data) && data.data.length === 0) return { state: 'missing' };
+    const snapshot = parseRewardSnapshot(data?.data?.[0]);
+    return snapshot ? { state: 'found', snapshot } : { state: 'unknown' };
   } catch (err: any) {
-    logger.error('[ChannelPoints] getRewardSnapshot failed', err?.response?.data || err?.message);
-    return null;
+    if (err?.response?.status === 404) return { state: 'missing' };
+    logger.error('[ChannelPoints] readReward failed', err?.response?.data || err?.message);
+    return { state: 'unknown' };
   }
+}
+
+/**
+ * Id of a reward this app created with that title, or null. Throws when Twitch
+ * did not answer, so "unknown" is never read as "none".
+ */
+export async function findManageableRewardByTitle(channelId: number, title: string): Promise<string | null> {
+  const data = await requestWithRefresh(channelId, async (channel, token) => {
+    const res = await axios.get(REWARDS_URL, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Client-Id': process.env.TWITCH_CLIENT_ID!,
+      },
+      params: { broadcaster_id: channel.twitch_user_id, only_manageable_rewards: true },
+      timeout: TWITCH_HTTP_TIMEOUT_MS,
+    });
+    return res.data;
+  });
+  if (!Array.isArray(data?.data)) throw new Error('Twitch returned no reward list.');
+  const wanted = title.toLowerCase();
+  const reward = data.data.find((row: any) => String(row?.title ?? '').toLowerCase() === wanted);
+  return reward?.id ? String(reward.id) : null;
 }
 
 /** Read Twitch's live availability and stock-limit fields for diagnostics. */
@@ -316,9 +344,18 @@ export async function getRewardDiagnostics(
   }
 }
 
+export type CreateRewardInput = {
+  title: string;
+  cost: number;
+  prompt?: string;
+  backgroundColor?: string;
+  /** False creates the reward hidden from viewers. */
+  enabled?: boolean;
+} & RewardLimitInput;
+
 export async function createReward(
   channelId: number,
-  input: { title: string; cost: number; prompt?: string; backgroundColor?: string } & RewardLimitInput
+  input: CreateRewardInput
 ): Promise<CreateRewardResult> {
   const scopeCheck = await checkRedemptionsScope(channelId);
   if (scopeCheck === null) {
@@ -341,6 +378,7 @@ export async function createReward(
           cost: Math.max(1, Math.floor(input.cost)),
           // Auto-fulfill entries so they don't pile up in the streamer's redemption queue.
           should_redemptions_skip_request_queue: true,
+          ...(input.enabled === false ? { is_enabled: false } : {}),
           ...(prompt ? { prompt, is_user_input_required: false } : {}),
           ...(backgroundColor ? { background_color: backgroundColor } : {}),
           ...buildRewardLimitFields(input, { includeDisables: false }),
@@ -366,6 +404,36 @@ export async function createReward(
     if (String(message).toLowerCase().includes('no_token')) return { ok: false, reason: 'no_token' };
     return { ok: false, reason: 'error', message: String(message) };
   }
+}
+
+/**
+ * Create the reward, replacing one a previous attempt left behind (Twitch created
+ * it, but the request timed out or the bot died before saving it). Titles are
+ * unique on Twitch, so the leftover blocks every retry. It is never reused: its
+ * settings may be out of date.
+ */
+export async function createRewardReplacingLeftover(
+  channelId: number,
+  input: CreateRewardInput,
+  keepRewardId?: string,
+  twitch = { createReward, findManageableRewardByTitle, deleteReward },
+): Promise<CreateRewardResult> {
+  const first = await twitch.createReward(channelId, input);
+  if (first.ok || first.reason !== 'error') return first;
+  try {
+    const leftover = await twitch.findManageableRewardByTitle(channelId, input.title);
+    if (!leftover || leftover === keepRewardId || (await isActiveReward(leftover))) return first;
+    if (!(await twitch.deleteReward(channelId, leftover))) return first;
+  } catch (err: any) {
+    logger.error('[ChannelPoints] could not check for a leftover reward', err?.response?.data || err?.message);
+    return first;
+  }
+  return twitch.createReward(channelId, input);
+}
+
+/** Make a reward redeemable. One that never opened is still disabled as well as not live. */
+export async function openReward(channelId: number, rewardId: string): Promise<boolean> {
+  return patchReward(channelId, rewardId, { is_enabled: true, is_paused: false }, 'openReward');
 }
 
 export async function setRewardEnabled(

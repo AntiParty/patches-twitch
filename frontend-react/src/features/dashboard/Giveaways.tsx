@@ -4,7 +4,7 @@
  * odds, and draws winners — announced in chat by the backend. The active view
  * is a two-column workspace: the entrants list on the left, controls on the right.
  */
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -22,9 +22,19 @@ import { useToast } from '@/hooks/useToast'
 import { useConfirm } from '@/hooks/useConfirm'
 import { ApiError } from '@/api/errors'
 import { giveawaysApi } from '@/api/giveaways'
-import type { GiveawayEntrant } from '@/types/giveaway'
+import type {
+  Giveaway,
+  GiveawayAnnounceResult,
+  GiveawayCurrentResponse,
+  GiveawayEntrant,
+  GiveawayWinner,
+  GiveawayWinnerRecord,
+} from '@/types/giveaway'
+import { GiveawayHistory } from './GiveawayHistory'
 import { GiveawayReveal } from './GiveawayReveal'
+import { GiveawayWinners } from './GiveawayWinners'
 import {
+  eligibleEntrants,
   eligibleEntryTotal,
   entrantChance,
   filterGiveawayEntrants,
@@ -34,6 +44,27 @@ import { canShowGiveawayRollPreview, createGiveawayRollPreview } from './giveawa
 import styles from './Giveaways.module.css'
 
 const CURRENT_KEY = ['giveaways', 'current'] as const
+const HISTORY_KEY = ['giveaways', 'history'] as const
+
+const UNCONFIRMED = "Twitch didn't confirm the message. Check chat before announcing again."
+
+/** The announcement result carried by a resolved or rejected request. */
+const announceOutcome = (err: unknown): GiveawayAnnounceResult | null => {
+  if (!(err instanceof ApiError)) return null
+  // No response at all: it may still have been sent.
+  if (err.status === 0) return { outcome: 'unknown' }
+  const data = err.data as Partial<GiveawayAnnounceResult> | undefined
+  return data?.outcome ? { outcome: data.outcome, message: data.message } : null
+}
+
+interface Roll {
+  entrants: GiveawayEntrant[]
+  winner: string
+  slot: number
+  total: number
+  /** Who to announce once shown. Absent for the local preview. */
+  target?: { giveawayId: number; userId: string }
+}
 
 // Optional limit fields use string state; blank or <1 means "no limit".
 const parseLimitInput = (s: string): number | undefined => {
@@ -84,43 +115,66 @@ export function Giveaways() {
   // Optional on-stream roll animation (streamer shows the dashboard). Persisted.
   const [showRoll, setShowRoll] = useState(() => localStorage.getItem('giveawayShowRoll') !== 'off')
   const [entrantSearch, setEntrantSearch] = useState('')
-  const [entrantToRemove, setEntrantToRemove] = useState<GiveawayEntrant | null>(null)
+  const [entrantToRemove, setEntrantToRemove] = useState<(GiveawayEntrant & { giveawayId: number }) | null>(null)
+  const [editingId, setEditingId] = useState<number | null>(null)
   const [removeAmount, setRemoveAmount] = useState('1')
   useEffect(() => {
     setEntrantSearch('')
   }, [giveaway?.id])
-  const [roll, setRoll] = useState<{
-    entrants: GiveawayEntrant[]
-    winner: string
-    slot: number
-    total: number
-    preview?: boolean
-  } | null>(null)
+  const [roll, setRoll] = useState<Roll | null>(null)
+  // Covers a draw or reroll from the confirm until the winner is picked.
+  const [picking, setPicking] = useState(false)
+  const pickingRef = useRef(false)
+  const historyRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     localStorage.setItem('giveawayShowRoll', showRoll ? 'on' : 'off')
   }, [showRoll])
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: CURRENT_KEY })
+  const refreshCurrent = () => qc.invalidateQueries({ queryKey: CURRENT_KEY })
+  const refreshHistory = () => qc.invalidateQueries({ queryKey: HISTORY_KEY })
+  const refresh = () => {
+    void refreshCurrent()
+    void refreshHistory()
+  }
+  // Winner actions also work on past giveaways, which only history shows.
+  const refreshTarget = (_data: unknown, _error: unknown, { giveawayId }: { giveawayId: number }) => {
+    if (qc.getQueryData<GiveawayCurrentResponse>(CURRENT_KEY)?.giveaway?.id !== giveawayId) void refreshHistory()
+    return refreshCurrent()
+  }
 
-  const create = useMutation({ mutationFn: giveawaysApi.create, onSuccess: invalidate })
-  const redeemStart = useMutation({ mutationFn: giveawaysApi.redeemStart, onSuccess: invalidate })
-  const draw = useMutation({ mutationFn: giveawaysApi.draw, onSuccess: invalidate })
-  const redraw = useMutation({ mutationFn: giveawaysApi.redraw, onSuccess: invalidate })
-  const announce = useMutation({ mutationFn: giveawaysApi.announce })
-  const close = useMutation({ mutationFn: giveawaysApi.close, onSuccess: invalidate })
-  const redeemClose = useMutation({ mutationFn: giveawaysApi.redeemClose, onSuccess: invalidate })
-  const pause = useMutation({ mutationFn: giveawaysApi.pause, onSuccess: invalidate })
-  const resume = useMutation({ mutationFn: giveawaysApi.resume, onSuccess: invalidate })
-  const reset = useMutation({ mutationFn: giveawaysApi.reset, onSettled: invalidate })
-  const lock = useMutation({ mutationFn: giveawaysApi.lock, onSuccess: invalidate })
-  const update = useMutation({ mutationFn: giveawaysApi.update, onSuccess: invalidate })
-  const removeEntrant = useMutation({ mutationFn: giveawaysApi.removeEntrant, onSuccess: invalidate })
+  // A different active giveaway means one just moved into history, here or in another tab.
+  const activeId = currentQuery.data ? (currentQuery.data.giveaway?.id ?? null) : undefined
+  const lastActiveId = useRef<number | null | undefined>(undefined)
+  useEffect(() => {
+    if (activeId === undefined) return
+    if (lastActiveId.current && lastActiveId.current !== activeId) {
+      void qc.invalidateQueries({ queryKey: HISTORY_KEY })
+    }
+    lastActiveId.current = activeId
+  }, [activeId, qc])
+
+  const create = useMutation({ mutationFn: giveawaysApi.create, onSettled: refreshCurrent })
+  const redeemStart = useMutation({ mutationFn: giveawaysApi.redeemStart, onSettled: refreshCurrent })
+  const draw = useMutation({ mutationFn: giveawaysApi.draw, onSettled: refreshCurrent })
+  const reroll = useMutation({ mutationFn: giveawaysApi.reroll, onSettled: refreshTarget })
+  const claim = useMutation({ mutationFn: giveawaysApi.claim, onSettled: refreshTarget })
+  const announce = useMutation({ mutationFn: giveawaysApi.announce, onSettled: refreshTarget })
+  const close = useMutation({ mutationFn: giveawaysApi.close, onSettled: refreshCurrent })
+  const redeemClose = useMutation({ mutationFn: giveawaysApi.redeemClose, onSettled: refreshCurrent })
+  const pause = useMutation({ mutationFn: giveawaysApi.pause, onSettled: refreshCurrent })
+  const resume = useMutation({ mutationFn: giveawaysApi.resume, onSettled: refreshCurrent })
+  const nextRound = useMutation({ mutationFn: giveawaysApi.nextRound, onSettled: refreshCurrent })
+  const lock = useMutation({ mutationFn: giveawaysApi.lock, onSettled: refreshCurrent })
+  const update = useMutation({ mutationFn: giveawaysApi.update, onSettled: refreshCurrent })
+  const removeEntrant = useMutation({ mutationFn: giveawaysApi.removeEntrant, onSettled: refreshCurrent })
 
   // Winners already drawn this round, and the pool still eligible to win.
   const winners = giveaway?.winners ?? []
+  const rerolls = giveaway?.rerolls ?? []
   const wonUserIds = new Set(winners.map((w) => w.userId))
+  const rerolledUserIds = new Set(rerolls.map((r) => r.userId))
   const target = giveaway?.targetWinnerCount ?? 0
-  const eligiblePool = perUser.filter((p) => !wonUserIds.has(p.userId))
+  const eligiblePool = eligibleEntrants(perUser, { winners, rerolls })
   const visibleEntrants = filterGiveawayEntrants(perUser, entrantSearch)
   const eligibleTotal = eligibleEntryTotal(eligiblePool)
   // Rank is the position in the full (entries desc) list, stable while searching.
@@ -136,7 +190,7 @@ export function Giveaways() {
       : giveaway.status === 'locked' || giveaway.status === 'drawn')
 
   const startRollPreview = (viewerCount: number) => {
-    setRoll({ ...createGiveawayRollPreview(viewerCount), preview: true })
+    setRoll(createGiveawayRollPreview(viewerCount))
   }
 
   const handleCreate = async (e: FormEvent) => {
@@ -180,14 +234,16 @@ export function Giveaways() {
     setEditMaxPerUser(giveaway.maxPerUserPerStream != null ? String(giveaway.maxPerUserPerStream) : '')
     setEditMaxPerStream(giveaway.maxPerStream != null ? String(giveaway.maxPerStream) : '')
     setEditCooldown(giveaway.cooldownSeconds != null ? String(giveaway.cooldownSeconds) : '')
+    setEditingId(giveaway.id)
     setEditing(true)
   }
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!giveaway) return
+    if (!giveaway || editingId === null) return
     try {
       await update.mutateAsync({
+        giveawayId: editingId,
         prize: editPrize.trim(),
         ...(giveaway.type === 'redeem'
           ? {
@@ -212,67 +268,111 @@ export function Giveaways() {
 
   // Post the winner to chat. Fired only after the roll animation finishes (or
   // immediately when the roll is off) so chat never spoils the reveal.
-  const finishReveal = async (winner: { username: string; slot: number; total: number }) => {
-    try {
-      await announce.mutateAsync()
-      toast.success(`Winner: @${winner.username} (entry #${winner.slot} of ${winner.total})`)
-    } catch {
-      toast.error(`@${winner.username} won, but the chat announcement failed. Use “Announce” to retry.`)
-    }
-  }
-
-  // Spin the wheel over the still-eligible pool (prior winners excluded), then
-  // announce once it lands. `pool` is captured before the draw so the wheel
-  // matches the entrants who could still win.
-  const revealWinner = async (
+  const finishReveal = async (
+    target: { giveawayId: number; userId: string },
     winner: { username: string; slot: number; total: number },
-    pool: GiveawayEntrant[],
   ) => {
-    if (showRoll && pool.length > 0) {
-      setRoll({ entrants: pool, winner: winner.username, slot: winner.slot, total: winner.total })
+    let result: GiveawayAnnounceResult | null
+    try {
+      result = await announce.mutateAsync({ ...target, repeat: false })
+    } catch (err) {
+      result = announceOutcome(err)
+      if (!result) {
+        toast.error(err instanceof ApiError ? err.message : `@${winner.username} won, but the chat announcement failed.`)
+        return
+      }
+    }
+    if (result.outcome === 'sent' || result.outcome === 'already_sent') {
+      toast.success(`Winner: @${winner.username} (entry #${winner.slot} of ${winner.total})`)
     } else {
-      await finishReveal(winner)
+      reportUnsent(winner.username, result)
     }
   }
 
-  const handleDraw = async () => {
-    const pool = eligiblePool
-    try {
-      const res = await draw.mutateAsync()
-      await revealWinner(res.winner, pool)
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to draw a winner.')
+  const reportUnsent = (username: string, { outcome, message }: GiveawayAnnounceResult) => {
+    if (outcome !== 'failed') return toast.error(UNCONFIRMED)
+    toast.error(`@${username} won, but Twitch didn't accept the chat message.${message ? ` ${message}` : ''}`)
+  }
+
+  // `pool` is captured before the pick so the reel matches who could still win.
+  const revealWinner = async (giveawayId: number, winner: GiveawayWinner, pool: GiveawayEntrant[]) => {
+    const target = { giveawayId, userId: winner.userId }
+    if (showRoll && pool.length > 0) {
+      setRoll({ entrants: pool, winner: winner.username, slot: winner.slot, total: winner.total, target })
+    } else {
+      await finishReveal(target, winner)
     }
   }
 
-  const handleRedraw = async () => {
-    const ok = await confirm({ title: 'Redraw last winner', body: "Replace the most recent winner (e.g. they didn't respond)? They won't be picked again.", confirmLabel: 'Redraw' })
-    if (!ok) return
-    // The eligible pool already excludes every current winner (including the one
-    // being replaced), which is exactly who the redraw can land on.
-    const pool = eligiblePool
+  // The ref stops a double click before React has disabled the buttons.
+  const whilePicking = async (action: () => Promise<void>) => {
+    if (pickingRef.current) return
+    pickingRef.current = true
+    setPicking(true)
     try {
-      const res = await redraw.mutateAsync()
-      await revealWinner(res.winner, pool)
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to redraw.')
+      await action()
+    } finally {
+      pickingRef.current = false
+      setPicking(false)
     }
   }
 
-  const handleAnnounceWinner = async () => {
+  const handleDraw = () =>
+    whilePicking(async () => {
+      if (!giveaway) return
+      const pool = eligiblePool
+      try {
+        const res = await draw.mutateAsync({ giveawayId: giveaway.id, winnerCount: winners.length })
+        await revealWinner(giveaway.id, res.winner, pool)
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : 'Failed to draw a winner.')
+      }
+    })
+
+  // Used by both the live card and past giveaways.
+  const handleReroll = (from: Giveaway, winner: GiveawayWinnerRecord) =>
+    whilePicking(async () => {
+      const ok = await confirm({
+        title: `Reroll @${winner.username}?`,
+        body: `A new winner is picked from everyone who entered this giveaway. @${winner.username} can't be picked again.`,
+        confirmLabel: 'Reroll',
+      })
+      if (!ok) return
+      try {
+        const { perUser: entrants } = await giveawaysApi.entries(from.id)
+        const res = await reroll.mutateAsync({ giveawayId: from.id, userId: winner.userId })
+        await revealWinner(from.id, res.winner, eligibleEntrants(entrants, from))
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : 'Failed to reroll.')
+      }
+    })
+
+  const handleAnnounceWinner = async (from: Giveaway, winner: GiveawayWinnerRecord) => {
     try {
-      await announce.mutateAsync()
-      toast.success('Winner announced in chat.')
+      const result = await announce.mutateAsync({ giveawayId: from.id, userId: winner.userId, repeat: true })
+      if (result.outcome === 'sent') toast.success(`Announced @${winner.username} in chat.`)
+      else reportUnsent(winner.username, result)
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Winner is saved, but the chat announcement failed.')
+      const result = announceOutcome(err)
+      if (result) reportUnsent(winner.username, result)
+      else toast.error(err instanceof ApiError ? err.message : 'Winner is saved, but the chat announcement failed.')
+    }
+  }
+
+  const handleClaim = async (from: Giveaway, winner: GiveawayWinnerRecord) => {
+    try {
+      await claim.mutateAsync({ giveawayId: from.id, userId: winner.userId, claimed: !winner.claimedAt })
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to update the winner.')
     }
   }
 
   const handleLock = async () => {
+    if (!giveaway) return
     const ok = await confirm({ title: 'Close entries', body: 'Stop new entries? You can still spin winners from everyone who entered.', confirmLabel: 'Close entries' })
     if (!ok) return
     try {
-      await lock.mutateAsync()
+      await lock.mutateAsync(giveaway.id)
       toast.success('Entries closed. Spin whenever you are ready.')
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to close entries.')
@@ -280,12 +380,13 @@ export function Giveaways() {
   }
 
   const handlePauseToggle = async () => {
+    if (!giveaway) return
     try {
-      if (giveaway?.status === 'paused') {
-        await resume.mutateAsync()
+      if (giveaway.status === 'paused') {
+        await resume.mutateAsync(giveaway.id)
         toast.success('Giveaway resumed — entries are open again.')
       } else {
-        await pause.mutateAsync()
+        await pause.mutateAsync(giveaway.id)
         toast.success('Giveaway paused — new entries are blocked.')
       }
     } catch (err) {
@@ -293,48 +394,51 @@ export function Giveaways() {
     }
   }
 
-  const handleConfirmClear = async () => {
+  const handleNextRound = async () => {
+    if (!giveaway) return
     const ok = await confirm({
-      title: 'Confirm winner accepted',
-      body: 'Clear all entries and reopen the Twitch reward for a fresh round? Do this once the winner has accepted their prize.',
+      title: 'Start next round?',
+      body: "This round's entries and winners are saved in Past giveaways, so you can still reroll anyone later. The new round starts with no entries.",
       confirmLabel: 'Start next round',
-      danger: true,
     })
     if (!ok) return
     try {
-      await reset.mutateAsync()
+      await nextRound.mutateAsync(giveaway.id)
       setEntrantSearch('')
-      toast.success('Entries cleared — the giveaway is open for another round.')
+      toast.success('Round saved. The next round is open.')
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to clear entries.')
+      toast.error(err instanceof ApiError ? err.message : 'Failed to start the next round.')
     }
   }
 
   const handleClose = async () => {
-    const isRedeem = giveaway?.type === 'redeem'
+    if (!giveaway) return
+    const isRedeem = giveaway.type === 'redeem'
+    const saved = 'Entries and winners are saved in Past giveaways, so you can still reroll anyone later.'
     const ok = await confirm({
       title: 'End giveaway',
       body: isRedeem
-        ? 'This ends the giveaway and removes the channel-point reward from your channel. Winners you already drew are kept.'
-        : 'This ends the giveaway for good. Viewers can no longer enter.',
+        ? `This ends the giveaway and removes the channel-point reward from your channel. ${saved}`
+        : `This ends the giveaway. Viewers can no longer enter. ${saved}`,
       confirmLabel: 'End giveaway',
       danger: true,
     })
     if (!ok) return
     try {
-      if (giveaway?.type === 'redeem') {
-        await redeemClose.mutateAsync()
+      if (isRedeem) {
+        await redeemClose.mutateAsync(giveaway.id)
       } else {
-        await close.mutateAsync()
+        await close.mutateAsync(giveaway.id)
       }
-      toast.success('Giveaway closed.')
+      toast.success('Giveaway ended and saved in Past giveaways.')
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to close giveaway.')
     }
   }
 
   const openRemoveEntrant = (entrant: GiveawayEntrant) => {
-    setEntrantToRemove(entrant)
+    if (!giveaway) return
+    setEntrantToRemove({ ...entrant, giveawayId: giveaway.id })
     setRemoveAmount('1')
   }
 
@@ -343,7 +447,11 @@ export function Giveaways() {
     const amount = Number(removeAmount)
     if (!Number.isInteger(amount) || amount < 1 || amount > entrantToRemove.count) return
     try {
-      const result = await removeEntrant.mutateAsync({ userId: entrantToRemove.userId, amount })
+      const result = await removeEntrant.mutateAsync({
+        giveawayId: entrantToRemove.giveawayId,
+        userId: entrantToRemove.userId,
+        amount,
+      })
       toast.success(`Removed ${result.removed} ${result.removed === 1 ? 'entry' : 'entries'} for @${entrantToRemove.username}.`)
       setEntrantToRemove(null)
     } catch (err) {
@@ -365,6 +473,7 @@ export function Giveaways() {
         <span className={styles.viewerCell}>
           <span className={styles.viewerName}>{entrant.username}</span>
           {wonUserIds.has(entrant.userId) && <span className={styles.wonPill}>Won</span>}
+          {rerolledUserIds.has(entrant.userId) && <span className={styles.rerolledPill}>Rerolled</span>}
         </span>
       ),
     },
@@ -379,10 +488,10 @@ export function Giveaways() {
       header: 'Chance',
       align: 'right',
       render: (entrant) => {
-        const won = wonUserIds.has(entrant.userId)
+        const drawn = wonUserIds.has(entrant.userId) || rerolledUserIds.has(entrant.userId)
         return (
-          <span className={`${styles.num} ${won ? styles.dim : ''}`}>
-            {formatEntrantChance(entrantChance(entrant, eligibleTotal, won))}
+          <span className={`${styles.num} ${drawn ? styles.dim : ''}`}>
+            {formatEntrantChance(entrantChance(entrant, eligibleTotal, drawn))}
           </span>
         )
       },
@@ -434,9 +543,18 @@ export function Giveaways() {
             : 'Run a chat or channel-point giveaway and draw a random winner without leaving the dashboard.'
         }
         actions={
-          <Button variant="ghost" icon="fas fa-sync" loading={currentQuery.isFetching} onClick={invalidate}>
-            Refresh
-          </Button>
+          <>
+            <Button
+              variant="ghost"
+              icon="fas fa-clock-rotate-left"
+              onClick={() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              Past giveaways
+            </Button>
+            <Button variant="ghost" icon="fas fa-sync" loading={currentQuery.isFetching} onClick={refresh}>
+              Refresh
+            </Button>
+          </>
         }
       />
 
@@ -616,7 +734,7 @@ export function Giveaways() {
             <Card>
               <h2 className={styles.sectionTitle}>Entrants</h2>
               <p className={styles.sectionCopy}>
-                Odds update live as entries come in. Past winners can't win again this round.
+                Odds update live as entries come in. Past winners and rerolled viewers can't win again this round.
               </p>
               <div className={styles.entrantsBody}>
                 {perUser.length === 0 ? (
@@ -666,6 +784,7 @@ export function Giveaways() {
                 </span>
               </div>
               <p className={styles.statusCopy}>
+                {giveaway.roundNumber > 1 && `Round ${giveaway.roundNumber}. `}
                 {giveaway.type === 'ticket'
                   ? 'Viewers type !enter (one entry per person).'
                   : `Viewers redeem the channel-point reward.${target > 1 ? ` ${target} winners.` : ''}`}
@@ -689,6 +808,25 @@ export function Giveaways() {
                 </div>
               </div>
 
+              {winners.length > 0 && (
+                <div className={styles.liveWinners}>
+                  <span className={styles.winnerLabel}>
+                    Winner{winners.length === 1 ? '' : 's'}{target > 1 ? ` (${winners.length} of ${target})` : ''}
+                  </span>
+                  <GiveawayWinners
+                    winners={winners}
+                    rerolls={rerolls}
+                    noEligible={eligiblePool.length === 0}
+                    busy={picking || nextRound.isPending}
+                    announcing={announce.isPending}
+                    claiming={claim.isPending}
+                    onReroll={(winner) => handleReroll(giveaway, winner)}
+                    onAnnounce={(winner) => handleAnnounceWinner(giveaway, winner)}
+                    onClaim={(winner) => handleClaim(giveaway, winner)}
+                  />
+                </div>
+              )}
+
               <div className={styles.controlStack}>
                 {giveaway.type === 'ticket' && (giveaway.status === 'open' || giveaway.status === 'paused') && (
                   <Button fullWidth icon="fas fa-lock" loading={lock.isPending} onClick={handleLock} disabled={perUser.length === 0}>
@@ -696,7 +834,7 @@ export function Giveaways() {
                   </Button>
                 )}
                 {canSpin && (
-                  <Button fullWidth icon="fas fa-circle-notch" loading={draw.isPending} onClick={handleDraw}>
+                  <Button fullWidth icon="fas fa-circle-notch" loading={draw.isPending} disabled={picking} onClick={handleDraw}>
                     {winners.length === 0
                       ? 'Draw winner'
                       : target > 0
@@ -719,40 +857,14 @@ export function Giveaways() {
                       {giveaway.status === 'paused' ? 'Resume' : 'Pause'}
                     </Button>
                   )}
-                  {winners.length > 0 && (
-                    <Button variant="ghost" icon="fas fa-rotate" loading={redraw.isPending} onClick={handleRedraw}>Redraw last</Button>
-                  )}
-                  {winners.length > 0 && (
-                    <Button variant="ghost" icon="fas fa-bullhorn" loading={announce.isPending} onClick={handleAnnounceWinner}>
-                      Announce
-                    </Button>
-                  )}
                 </div>
 
-                {giveaway.type === 'redeem' && winners.length > 0 && (
-                  <Button fullWidth icon="fas fa-check" loading={reset.isPending} onClick={handleConfirmClear}>
-                    Confirm winner & start next round
+                {winners.length > 0 && (
+                  <Button fullWidth variant={canSpin ? 'ghost' : 'primary'} icon="fas fa-forward-step" loading={nextRound.isPending} disabled={picking} onClick={handleNextRound}>
+                    Start next round
                   </Button>
                 )}
               </div>
-
-              {winners.length > 0 && (
-                <>
-                  <div className={styles.winnerList}>
-                    <span className={styles.winnerLabel}>
-                      Winner{winners.length === 1 ? '' : 's'}{target > 1 ? ` (${winners.length} of ${target})` : ''}:
-                    </span>
-                    {winners.map((w, i) => (
-                      <span key={`${w.userId}-${i}`} className={styles.winner}>
-                        @{w.username}
-                      </span>
-                    ))}
-                  </div>
-                  {target > 0 && !canDrawMore && eligiblePool.length === 0 && winners.length < target && (
-                    <p className={styles.poolNote}>Everyone eligible has already won.</p>
-                  )}
-                </>
-              )}
 
               <label className={styles.toggle}>
                 <input type="checkbox" checked={showRoll} onChange={(e) => setShowRoll(e.target.checked)} />
@@ -783,6 +895,17 @@ export function Giveaways() {
           </aside>
         </div>
       )}
+
+      <div ref={historyRef} className={styles.history}>
+        <GiveawayHistory
+          busy={picking}
+          announcing={announce.isPending}
+          claiming={claim.isPending}
+          onReroll={handleReroll}
+          onAnnounce={handleAnnounceWinner}
+          onClaim={handleClaim}
+        />
+      </div>
 
       <Dialog
         open={entrantToRemove !== null}
@@ -852,7 +975,7 @@ export function Giveaways() {
             slot={roll.slot}
             total={roll.total}
             onRevealed={() => {
-              if (!roll.preview) void finishReveal({ username: roll.winner, slot: roll.slot, total: roll.total })
+              if (roll.target) void finishReveal(roll.target, { username: roll.winner, slot: roll.slot, total: roll.total })
             }}
             onClose={() => setRoll(null)}
           />

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
   buildWheelSegments,
+  describeGiveawaySettings,
+  eligibleEntrants,
   entrantChance,
   eligibleEntryTotal,
   formatEntrantChance,
@@ -159,5 +161,40 @@ describe('formatEntrantChance', () => {
     expect(formatEntrantChance(0.04)).toBe('<0.1%')
     expect(formatEntrantChance(0.1)).toBe('0.1%')
     expect(formatEntrantChance(null)).toBe('—')
+  })
+})
+
+describe('eligibleEntrants', () => {
+  test('excludes current winners and everyone rerolled', () => {
+    const entrants = ['a', 'b', 'c'].map((id) => ({ userId: id, username: id, count: 1 }))
+    const rerolls = [
+      { userId: 'a', username: 'a', slot: 1, replacedByUserId: 'b', replacedByUsername: 'b', at: '' },
+    ]
+    expect(eligibleEntrants(entrants, { winners: [{ userId: 'b', username: 'b', slot: 2 }], rerolls }))
+      .toEqual([entrants[2]])
+  })
+})
+
+describe('describeGiveawaySettings', () => {
+  const settings = {
+    targetWinnerCount: 0,
+    rewardCost: null,
+    maxPerUserPerStream: null,
+    maxPerStream: null,
+    cooldownSeconds: null,
+  }
+
+  test('describes a chat giveaway', () => {
+    expect(describeGiveawaySettings({ ...settings, type: 'ticket' })).toBe('Chat, one entry per viewer')
+  })
+
+  test('lists only the channel-point settings that were set', () => {
+    expect(describeGiveawaySettings({
+      ...settings,
+      type: 'redeem',
+      rewardCost: 1500,
+      targetWinnerCount: 3,
+      maxPerUserPerStream: 1,
+    })).toBe('Channel points, 1,500 points per entry, 3 winners, 1 per viewer')
   })
 })

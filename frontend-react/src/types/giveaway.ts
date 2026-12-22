@@ -5,6 +5,23 @@ export interface GiveawayWinnerRecord {
   userId: string
   username: string
   slot: number
+  drawnAt?: string
+  announcement?: { status: 'sending' | 'sent' | 'failed' | 'unknown'; at: string; code?: string }
+  claimedAt?: string
+}
+
+export interface GiveawayAnnounceResult {
+  outcome: 'sent' | 'already_sent' | 'failed' | 'unknown' | 'sending'
+  message?: string
+}
+
+export interface GiveawayRerollRecord {
+  userId: string
+  username: string
+  slot: number
+  replacedByUserId: string
+  replacedByUsername: string
+  at: string
 }
 
 export interface Giveaway {
@@ -23,6 +40,25 @@ export interface Giveaway {
   winnerSlot: number | null
   createdAt: string
   drawnAt: string | null
+  closedAt: string | null
+  roundNumber: number
+  rerolls: GiveawayRerollRecord[]
+}
+
+export interface GiveawayHistoryItem extends Giveaway {
+  entryCount: number
+  viewerCount: number
+  eligibleViewerCount: number
+}
+
+export interface GiveawayHistoryPage {
+  items: GiveawayHistoryItem[]
+  nextCursor: number | null
+}
+
+export interface GiveawayEntrantsResponse {
+  perUser: GiveawayEntrant[]
+  total: number
 }
 
 export interface GiveawayEntrant {
@@ -39,6 +75,7 @@ export interface GiveawayCurrentResponse {
 }
 
 export interface GiveawayWinner {
+  userId: string
   username: string
   slot: number
   total: number

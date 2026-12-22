@@ -4,6 +4,7 @@ import { startChatBot, stopChatBot } from "./util/ircBot";
 import { addUserSubscription, removeUserWebSocket } from "./util/twitchEventSubWs";
 import { loadCommands } from "./handlers/commands";
 import { sendChatMessage } from "./util/ircBot"
+import type { ChatSendResult } from "./util/chatSendOutcome"
 import { startStreamSessionPolling } from './jobs/streamSessionPoller'; // Import polling job
 import {
   decryptChannelAccessToken,
@@ -549,7 +550,8 @@ export class BotManager {
     }
   }
 
-  public async sendMessage(message: string, channelName?: string) {
+  /** Returns the delivery outcome when sending to a single channel. */
+  public async sendMessage(message: string, channelName?: string): Promise<ChatSendResult | undefined> {
     if (!message.trim()) {
       throw new Error("Message cannot be empty");
     }
@@ -564,7 +566,7 @@ export class BotManager {
       }
 
       logger.info(`[Admin] Sending message to ${channelName}: ${message}`);
-      await sendChatMessage(userAny.twitch_user_id, message);
+      return sendChatMessage(userAny.twitch_user_id, message);
     } else {
       const channels = await Channel.findAll({
         attributes: ["username", "twitch_user_id"],

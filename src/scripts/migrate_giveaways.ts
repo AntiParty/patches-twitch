@@ -50,6 +50,21 @@ export async function migrateGiveaways(queryInterface: QueryInterface): Promise<
     await queryInterface.addColumn('Giveaways', 'cooldown_seconds', { type: DataTypes.INTEGER, allowNull: true });
   }
 
+  if (giveawaysCols && !giveawaysCols.round_number) {
+    logger.info('[Migration] Adding round_number to Giveaways...');
+    await queryInterface.addColumn('Giveaways', 'round_number', { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 });
+  }
+
+  if (giveawaysCols && !giveawaysCols.rerolls_json) {
+    logger.info('[Migration] Adding rerolls_json to Giveaways...');
+    await queryInterface.addColumn('Giveaways', 'rerolls_json', { type: DataTypes.TEXT, allowNull: false, defaultValue: '[]' });
+  }
+
+  if (giveawaysCols && !giveawaysCols.reward_cleanup_json) {
+    logger.info('[Migration] Adding reward_cleanup_json to Giveaways...');
+    await queryInterface.addColumn('Giveaways', 'reward_cleanup_json', { type: DataTypes.TEXT, allowNull: false, defaultValue: '[]' });
+  }
+
   const entries = await queryInterface.describeTable('GiveawayEntries').catch(() => null);
   if (!entries) {
     logger.info('[Migration] Creating GiveawayEntries table...');

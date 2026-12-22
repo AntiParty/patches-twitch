@@ -1,0 +1,87 @@
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item + .item {
+  border-top: 1px solid var(--border);
+}
+
+.summary {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 4px;
+  border: 0;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.summary:hover {
+  background: var(--bg-hover);
+}
+
+.chevron {
+  width: 12px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 750;
+}
+
+.round {
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.details {
+  display: grid;
+  gap: 12px;
+  padding: 0 4px 16px 28px;
+}
+
+.entrants {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.more {
+  margin-top: 12px;
+  text-align: center;
+}
+
+@media (max-width: 620px) {
+  .details {
+    padding-left: 4px;
+  }
+
+  .details button,
+  .more button {
+    min-height: 40px;
+  }
+}

@@ -16,10 +16,8 @@ import { countConnectedChannels } from "./chat/connectedChannels";
 import { chatDispatchErrorCount, commandCooldownHitCount } from "./chat/chatDispatcher";
 import { chatSendLimiter } from "./util/chatSendLimiter";
 import { eventsubFallbackCount } from "./chat/chatTransportSwitch";
-import { createReward, deleteReward, getRewardDiagnostics, getRewardSnapshot, setRewardPaused, updateReward, checkRedemptionsScope } from "./services/twitchChannelPoints.service";
-import { createGiveaway, getActiveGiveaway, pauseGiveaway, resetEntries } from "./services/giveaway.service";
-import { RoundNotOpenedError, replaceRewardForNextRound } from "./services/giveawayRoundReward.service";
-import { endGiveawayReward } from "./services/giveawayRewardState.service";
+import { createReward, deleteReward, findManageableRewardByTitle, getRewardDiagnostics, openReward, readReward, setRewardPaused, updateReward, checkRedemptionsScope } from "./services/twitchChannelPoints.service";
+import { createGiveawayControlRouter } from "./control/giveawayControl.routes";
 import { decryptChannelAccessToken, clearCustomBotPermanentFailed } from "./util/twitchUtils";
 import logger from "./util/logger";
 import express from "express";
@@ -31,6 +29,7 @@ import { clients, loadChatReadinessCache } from "./util/ircBot";
 import { Op } from "sequelize";
 import { restoreGiveawayRedemptionSubscriptions } from "./services/giveawaySubscriptionRestore.service";
 import { startGiveawayRedemptionReconciler } from "./jobs/giveawayRedemptionReconciler";
+import { startGiveawayRewardCleanup } from "./jobs/giveawayRewardCleanup";
 import { startProcessMetricsRecorder } from "./jobs/processMetricsRecorder";
 import { balanceDbReady } from './dbBalance';
 import { startPatchNotesWatcher } from "./jobs/patchNotesWatcher";
@@ -410,178 +409,22 @@ dbReady.then(async () => {
     });
 
     // --- Giveaways: channel-point redeem lifecycle (reward + EventSub live here) ---
-    controlApp.post("/giveaway/redeem/start", async (req: any, res: any) => {
-      const channelName = String(req.body?.channel || "").trim().toLowerCase();
-      const prize = typeof req.body?.prize === "string" ? req.body.prize.trim().slice(0, 45) : "";
-      const cost = Math.max(1, Math.floor(Number(req.body?.cost) || 0));
-      const prompt = typeof req.body?.prompt === "string" ? req.body.prompt : undefined;
-      const backgroundColor = typeof req.body?.backgroundColor === "string" ? req.body.backgroundColor : undefined;
-      const winnerCount = Math.max(1, Math.min(50, Math.floor(Number(req.body?.winnerCount) || 1)));
-      // Optional Twitch-enforced limits; anything below 1 or non-numeric means "no limit".
-      const parseLimit = (v: any): number | undefined => {
-        const n = Math.floor(Number(v));
-        return Number.isFinite(n) && n >= 1 ? n : undefined;
-      };
-      const maxPerUserPerStream = parseLimit(req.body?.maxPerUserPerStream);
-      const maxPerStream = parseLimit(req.body?.maxPerStream);
-      const cooldownSeconds = parseLimit(req.body?.cooldownSeconds);
-      if (!channelName || !cost) {
-        return res.status(400).json({ error: "channel and cost are required" });
-      }
-
-      try {
-        const channel = await Channel.findOne({ where: { username: channelName } });
-        if (!channel?.twitch_user_id) {
-          return res.status(404).json({ error: "Channel not found" });
-        }
-        const scopeCheck = await checkRedemptionsScope(channel.id);
-        if (scopeCheck === null) {
-          // Twitch did not answer; that is not a missing scope.
-          return res.status(503).json({ error: "Could not reach Twitch. Please try again." });
-        }
-        if (!scopeCheck) {
-          return res.status(403).json({ reason: "no_scope", error: "Reauthorization required." });
-        }
-
-        const created = await createGiveaway({
-          channel: channelName,
-          type: "redeem",
-          prize: prize || null,
-          rewardCost: cost,
-          targetWinnerCount: winnerCount,
-          maxPerUserPerStream,
-          maxPerStream,
-          cooldownSeconds,
-        });
-        if (!created.ok) {
-          return res.status(409).json({ error: "A giveaway is already active. Close it first." });
-        }
-
-        const reward = await createReward(channel.id, {
-          title: prize || "Giveaway Entry",
-          cost,
-          prompt,
-          backgroundColor,
-          maxPerUserPerStream,
-          maxPerStream,
-          cooldownSeconds,
-        });
-        if (!reward.ok) {
-          // Roll back the giveaway row we just created so state stays consistent.
-          await created.giveaway.update({ status: "closed", closed_at: new Date() });
-          if (reward.reason === "no_scope") {
-            return res.status(403).json({ reason: "no_scope", error: "Reauthorization required." });
-          }
-          return res.status(502).json({ error: reward.message || "Failed to create reward." });
-        }
-
-        await created.giveaway.update({ reward_id: reward.rewardId });
-
-        await channelEvents.subscribeRedemption(channel, reward.rewardId);
-
-        logger.info(`[ControlAPI] Started redeem giveaway for ${channelName} (reward ${reward.rewardId})`);
-        return res.json({ success: true, rewardId: reward.rewardId });
-      } catch (err) {
-        logger.error("[ControlAPI] Failed to start redeem giveaway:", err);
-        return res.status(500).json({ error: "Internal error" });
-      }
-    });
-
-    controlApp.post("/giveaway/redeem/stop", async (req: any, res: any) => {
-      const channelName = String(req.body?.channel || "").trim().toLowerCase();
-      if (!channelName) return res.status(400).json({ error: "channel is required" });
-
-      try {
-        const channel = await Channel.findOne({ where: { username: channelName } });
-        const giveaway = await getActiveGiveaway(channelName);
-        if (giveaway?.reward_id && channel?.twitch_user_id) {
-          const rewardId = giveaway.reward_id;
-          // Remove the reward from the channel entirely when the giveaway ends.
-          const ended = await endGiveawayReward({
-            deleteReward: () => deleteReward(channel.id, rewardId),
-            unsubscribe: () => channelEvents.unsubscribeRedemption(channel, rewardId),
-          });
-          if (!ended) return res.status(502).json({ error: "Twitch did not remove the reward" });
-        }
-        return res.json({ success: true });
-      } catch (err) {
-        logger.error("[ControlAPI] Failed to stop redeem giveaway:", err);
-        return res.status(500).json({ error: "Internal error" });
-      }
-    });
-
-    controlApp.post("/giveaway/redeem/pause", async (req: any, res: any) => {
-      const channelName = String(req.body?.channel || "").trim().toLowerCase();
-      const paused = Boolean(req.body?.paused);
-      if (!channelName) return res.status(400).json({ error: "channel is required" });
-
-      try {
-        const channel = await Channel.findOne({ where: { username: channelName } });
-        const giveaway = await getActiveGiveaway(channelName);
-        if (giveaway?.reward_id && channel?.twitch_user_id) {
-          const updated = await setRewardPaused(channel.id, giveaway.reward_id, paused);
-          if (!updated) return res.status(502).json({ error: "Twitch did not update the reward" });
-        }
-        return res.json({ success: true });
-      } catch (err) {
-        logger.error("[ControlAPI] Failed to pause/resume redeem reward:", err);
-        return res.status(500).json({ error: "Internal error" });
-      }
-    });
-
-    controlApp.post("/giveaway/redeem/reset", async (req: any, res: any) => {
-      const channelName = String(req.body?.channel || "").trim().toLowerCase();
-      if (!channelName) return res.status(400).json({ error: "channel is required" });
-
-      try {
-        const channel = await Channel.findOne({ where: { username: channelName } });
-        const giveaway = await getActiveGiveaway(channelName);
-        const accessToken = channel ? decryptChannelAccessToken(channel) : null;
-        if (!channel?.twitch_user_id || !giveaway?.reward_id || !accessToken) {
-          return res.status(409).json({ error: "Active channel-point giveaway not found" });
-        }
-
-        const rewardId = await replaceRewardForNextRound(
-          {
-            channelId: channel.id,
-            broadcasterId: channel.twitch_user_id,
-            accessToken,
-            rewardId: giveaway.reward_id,
-          },
-          {
-            snapshotReward: getRewardSnapshot,
-            removeSubscription: (_broadcasterId, oldRewardId) => channelEvents.unsubscribeRedemption(channel, oldRewardId),
-            deleteReward,
-            createReward,
-            updateReward,
-            storeRewardId: async (nextRewardId) => {
-              await giveaway.update({ reward_id: nextRewardId });
-            },
-            addSubscription: (_broadcasterId, _token, nextRewardId) => {
-              void channelEvents.subscribeRedemption(channel, nextRewardId);
-            },
-            setRewardPaused,
-            getRewardPausedState: async (channelId, nextRewardId) => {
-              const reward = await getRewardDiagnostics(channelId, nextRewardId);
-              return reward?.isPaused ?? null;
-            },
-            resetEntries: () => resetEntries(giveaway.id),
-          },
-        );
-
-        logger.info(`[ControlAPI] Opened next giveaway round for ${channelName} (reward ${rewardId})`);
-        return res.json({ success: true, rewardId });
-      } catch (err) {
-        logger.error("[ControlAPI] Failed to reset redeem giveaway:", err);
-        if (err instanceof RoundNotOpenedError) {
-          // Match the paused reward, so Resume in the dashboard reopens both.
-          const giveaway = await getActiveGiveaway(channelName).catch(() => null);
-          if (giveaway) await pauseGiveaway(giveaway.id).catch(() => false);
-          return res.status(502).json({ reason: "round_cleared", error: "The round was cleared but its reward is still paused" });
-        }
-        return res.status(502).json({ error: "Could not open the next giveaway round" });
-      }
-    });
+    controlApp.use(createGiveawayControlRouter({
+      twitch: {
+        checkRedemptionsScope,
+        createReward,
+        readReward,
+        openReward,
+        updateReward,
+        deleteReward,
+        setRewardPaused,
+        findManageableRewardByTitle,
+        getRewardDiagnostics,
+      },
+      subscribeRedemption: (channel, rewardId) => channelEvents.subscribeRedemption(channel, rewardId),
+      unsubscribeRedemption: (channel, rewardId) => channelEvents.unsubscribeRedemption(channel, rewardId),
+      sendMessage: (message, channelName) => botManager.sendMessage(message, channelName),
+    }));
     // --- end Giveaways ---
 
     const controlServer: http.Server = controlApp.listen(4000, '127.0.0.1', () => {
@@ -670,6 +513,10 @@ dbReady.then(async () => {
 
     const stopGiveawayReconciler = startGiveawayRedemptionReconciler();
     onShutdown('giveawayReconciler', stopGiveawayReconciler);
+    const stopGiveawayRewardCleanup = startGiveawayRewardCleanup(
+      (channel, rewardId) => channelEvents.unsubscribeRedemption(channel, rewardId),
+    );
+    onShutdown('giveawayRewardCleanup', stopGiveawayRewardCleanup);
 
     const stopProcessMetrics = startProcessMetricsRecorder({
       getConnectedChannels: () => countConnectedChannels({

@@ -1,11 +1,6 @@
-/*
- * Predictions tab. Auth status banner, prediction preset CRUD + form, live
- * prediction (start/resolve/cancel), and the premium automation section.
- * Ported from the legacy predictions view + its inline JS.
- */
 import { useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PageHeader } from '@/components/layout/PageHeader'
+import { Badge } from '@/components/data-display/Badge'
 import { Card } from '@/components/cards/Card'
 import { Button } from '@/components/buttons/Button'
 import { Field } from '@/components/forms/Field'
@@ -45,7 +40,7 @@ export function Predictions() {
   }, [statusQuery.data, statusQuery.error])
 
   // Preset form state.
-  const [selectedAlias, setSelectedAlias] = useState<string | null>(null)
+  const [showEditor, setShowEditor] = useState(false)
   const [editingAlias, setEditingAlias] = useState<string | null>(null)
   const [alias, setAlias] = useState('')
   const [title, setTitle] = useState('')
@@ -53,6 +48,7 @@ export function Predictions() {
   const [outcomes, setOutcomes] = useState<string[]>(['', ''])
 
   const resetForm = () => {
+    setShowEditor(false)
     setEditingAlias(null)
     setAlias('')
     setTitle('')
@@ -63,6 +59,7 @@ export function Predictions() {
   const editPreset = (a: string) => {
     const p = presets.find((x) => x.alias === a)
     if (!p) return
+    setShowEditor(true)
     setEditingAlias(p.alias)
     setAlias(p.alias)
     setTitle(p.title)
@@ -83,7 +80,7 @@ export function Predictions() {
       toast.warning('Use between two and five outcomes.')
       return
     }
-    const aliasValue = alias.trim()
+    const aliasValue = alias.trim().toLowerCase()
     if (!editingAlias && presets.some((p) => p.alias === aliasValue)) {
       const ok = await confirm({
         title: 'Overwrite preset',
@@ -94,7 +91,6 @@ export function Predictions() {
     try {
       await savePreset.mutateAsync({ alias: aliasValue, title: title.trim(), outcomes: cleaned, durationSeconds: duration })
       toast.success(editingAlias ? 'Preset updated.' : 'Preset saved.')
-      setSelectedAlias(aliasValue.toLowerCase())
       resetForm()
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to save preset.')
@@ -110,7 +106,6 @@ export function Predictions() {
     if (!ok) return
     try {
       await deletePreset.mutateAsync(a)
-      if (selectedAlias === a) setSelectedAlias(null)
       if (editingAlias === a) resetForm()
       toast.success('Preset deleted.')
     } catch (err) {
@@ -123,13 +118,15 @@ export function Predictions() {
     mutationFn: predictionsApi.start,
     onSuccess: () => qc.invalidateQueries({ queryKey: CURRENT_KEY }),
   })
-  const handleStart = async () => {
-    if (!selectedAlias) {
-      toast.warning('Select a preset first.')
-      return
-    }
+  const handleStart = async (preset: typeof presets[number]) => {
+    const ok = await confirm({
+      title: 'Start prediction on Twitch?',
+      body: `“${preset.title}” will be open for ${preset.durationSeconds} seconds.`,
+      confirmLabel: 'Start prediction',
+    })
+    if (!ok) return
     try {
-      await start.mutateAsync(selectedAlias)
+      await start.mutateAsync(preset.alias)
       toast.success('Prediction started on Twitch.')
     } catch (err) {
       if (err instanceof ApiError && (err.data as { state?: string })?.state === 'reauth_required') {
@@ -169,179 +166,162 @@ export function Predictions() {
     }
   }
 
-  const selectedPreset = presets.find((p) => p.alias === selectedAlias)
+  const ready = authStatus.state === 'ready'
+  const settling = resolve.isPending || cancel.isPending
 
   return (
     <>
-      <PageHeader
-        title="Predictions"
-        subtitle="Build reusable Channel Points predictions and run them without leaving the dashboard."
-        actions={
-          <Button variant="ghost" icon="fas fa-sync" onClick={() => qc.invalidateQueries({ queryKey: ['predictions'] })}>
-            Refresh
+      <header className={styles.pageHeader}>
+        <h2>Predictions</h2>
+        <div className={styles.headerActions}>
+          <Button variant="ghost" className={styles.refresh} aria-label="Refresh" title="Refresh predictions"
+            onClick={() => qc.invalidateQueries({ queryKey: ['predictions'] })}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6" />
+            </svg>
           </Button>
-        }
-      />
+          {!showEditor && (
+            <Button className={styles.newPreset} onClick={() => setShowEditor(true)}>
+              <span aria-hidden="true">+</span> New preset
+            </Button>
+          )}
+        </div>
+      </header>
 
-      <AuthStatusBanner status={authStatus} />
+      {!statusQuery.isLoading && !ready && <AuthStatusBanner status={authStatus} />}
 
-      <div className={styles.layout}>
-        {/* Presets */}
-        <Card>
-          <div className={styles.heading}>
-            <div>
-              <div className="card-title" style={{ fontWeight: 800 }}>Prediction Presets</div>
-              <div className={styles.copy}>Save a question once, then start it instantly whenever you need it.</div>
+      <div className={styles.stack}>
+        {active ? (
+          <Card
+            title={active.title}
+            subtitle="Choose the winning outcome."
+            headerActions={<Badge variant="default" dot>{active.status || 'Active'}</Badge>}
+          >
+            <div className={styles.liveOutcomes}>
+              {active.outcomes.map((o, i) => (
+                <Button key={o.id} variant="ghost" className={styles.resolveBtn} disabled={settling} onClick={() => handleResolve(i + 1, o.title)}>
+                  <span className={styles.outcomeNumber}>{i + 1}</span>
+                  {o.title}
+                </Button>
+              ))}
+              <Button variant="ghost" className={styles.refund} disabled={settling} loading={cancel.isPending} onClick={handleCancel}>Cancel and refund</Button>
             </div>
-            <Button variant="ghost" size="sm" icon="fas fa-plus" onClick={resetForm}>New</Button>
-          </div>
+          </Card>
+        ) : currentQuery.isError && ready ? (
+          <div role="alert" className={styles.copy}>Couldn't check the live prediction. Refresh to try again.</div>
+        ) : null}
 
-          <div className={styles.presetList}>
-            {presets.length === 0 ? (
-              <div className={styles.empty}>
-                No presets yet. Create one below, then start it from this page whenever you go live.
+        {showEditor ? (
+          <Card title={editingAlias ? 'Edit preset' : 'New preset'}>
+            <form className={styles.form} onSubmit={handleSavePreset}>
+              <Field label="Question" htmlFor="prediction-question">
+                <Input id="prediction-question" autoFocus value={title} maxLength={45} placeholder="Will we win the next match?" required onChange={(e) => setTitle(e.target.value)} />
+              </Field>
+              <div className={styles.formGrid}>
+                <Field label="Chat alias" htmlFor="prediction-alias" hint={`!p start ${alias || 'ranked'}`}>
+                  <Input id="prediction-alias" value={alias} maxLength={24} pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,23}" placeholder="ranked" disabled={!!editingAlias} required onChange={(e) => setAlias(e.target.value)} />
+                </Field>
+                <Field label="Voting time (seconds)" htmlFor="prediction-duration" hint="30–1,800 seconds">
+                  <Input id="prediction-duration" type="number" min={30} max={1800} value={duration || ''} required onChange={(e) => setDuration(Number(e.target.value))} />
+                </Field>
               </div>
-            ) : (
-              presets.map((p) => (
-                <div key={p.alias} className={`${styles.preset} ${p.alias === selectedAlias ? styles.presetSelected : ''}`}>
-                  <div className={styles.presetTop}>
-                    <div>
-                      <div className={styles.presetTitle}>{p.title}</div>
-                      <span className={styles.alias}>!p start {p.alias}</span>
-                    </div>
-                    <div className={styles.presetActions}>
-                      <Button variant="ghost" size="sm" onClick={() => editPreset(p.alias)}>Edit</Button>
-                      <Button size="sm" onClick={() => setSelectedAlias(p.alias)}>Select</Button>
-                      <Button variant="danger" size="sm" onClick={() => handleDeletePreset(p.alias)}>Delete</Button>
-                    </div>
-                  </div>
-                  <div className={styles.outcomeSummary}>
-                    {p.outcomes.map((o, i) => (
-                      <span key={i} className={styles.chip}>{i + 1}. {o}</span>
+
+              <div style={{ marginTop: 12 }}>
+                <Field label="Outcomes (2–5)">
+                  <div className={styles.outcomes}>
+                    {outcomes.map((o, i) => (
+                      <div key={i} className={styles.outcomeRow}>
+                        <div className={styles.outcomeNumber}>{i + 1}</div>
+                        <Input aria-label={`Outcome ${i + 1}`} value={o} maxLength={25} placeholder={`Outcome ${i + 1}`} required onChange={(e) => setOutcomes((arr) => arr.map((v, idx) => (idx === i ? e.target.value : v)))} />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          disabled={outcomes.length <= 2}
+                          onClick={() => setOutcomes((arr) => arr.filter((_, idx) => idx !== i))}
+                          aria-label={`Remove outcome ${i + 1}`}
+                        >×</Button>
+                      </div>
                     ))}
                   </div>
-                  <div className={styles.presetMeta}>{p.durationSeconds}s voting window</div>
-                </div>
-              ))
-            )}
-          </div>
+                  {outcomes.length < 5 && (
+                    <Button type="button" variant="ghost" size="sm" icon="fas fa-plus" onClick={() => setOutcomes((arr) => [...arr, ''])}>
+                      Add outcome
+                    </Button>
+                  )}
+                </Field>
+              </div>
 
-          {/* Form */}
-          <form className={styles.form} onSubmit={handleSavePreset}>
-            <div className="card-title" style={{ fontWeight: 800, marginBottom: 4 }}>
-              {editingAlias ? `Edit ${editingAlias}` : 'Create Preset'}
-            </div>
-            <div className={styles.copy} style={{ marginBottom: 14 }}>Aliases are one word and can be used in chat too.</div>
-
-            <div className={styles.formGrid}>
-              <Field label="Alias">
-                <Input value={alias} maxLength={24} pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,23}" placeholder="ranked" disabled={!!editingAlias} required onChange={(e) => setAlias(e.target.value)} />
-              </Field>
-              <Field label="Question">
-                <Input value={title} maxLength={45} placeholder="How will this ranked session go?" required onChange={(e) => setTitle(e.target.value)} />
-              </Field>
-            </div>
-
-            <div style={{ marginTop: 12 }}>
-              <Field label="Outcomes (2-5)">
-                <div className={styles.outcomes}>
-                  {outcomes.map((o, i) => (
-                    <div key={i} className={styles.outcomeRow}>
-                      <div className={styles.outcomeNumber}>{i + 1}</div>
-                      <Input value={o} maxLength={25} placeholder={`Outcome ${i + 1}`} required onChange={(e) => setOutcomes((arr) => arr.map((v, idx) => (idx === i ? e.target.value : v)))} />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        icon="fas fa-xmark"
-                        disabled={outcomes.length <= 2}
-                        onClick={() => setOutcomes((arr) => arr.filter((_, idx) => idx !== i))}
-                        aria-label="Remove outcome"
-                      />
-                    </div>
-                  ))}
-                </div>
-                {outcomes.length < 5 && (
-                  <Button type="button" variant="ghost" size="sm" icon="fas fa-plus" onClick={() => setOutcomes((arr) => [...arr, ''])}>
-                    Add outcome
+              <div className={styles.formActions}>
+                {editingAlias && (
+                  <Button type="button" variant="ghost" className={styles.delete} disabled={savePreset.isPending} loading={deletePreset.isPending} onClick={() => handleDeletePreset(editingAlias)}>
+                    Delete
                   </Button>
                 )}
-              </Field>
-            </div>
-
-            <div style={{ marginTop: 12, maxWidth: 260 }}>
-              <Field label="Voting window (seconds)" hint="Twitch allows 30-1,800 seconds.">
-                <Input type="number" min={30} max={1800} value={duration} required onChange={(e) => setDuration(Number(e.target.value))} />
-              </Field>
-            </div>
-
-            <div className={styles.formActions}>
-              <Button type="button" variant="ghost" onClick={resetForm}>Clear</Button>
-              <Button type="submit" icon="fas fa-save" loading={savePreset.isPending}>Save preset</Button>
-            </div>
-          </form>
-        </Card>
-
-        {/* Live */}
-        <Card className={styles.live}>
-          <div className={styles.heading}>
-            <div>
-              <div className="card-title" style={{ fontWeight: 800 }}>Live Prediction</div>
-              <div className={styles.copy}>Start the selected preset, choose the winner, or cancel and refund.</div>
-            </div>
-          </div>
-
-          <div className={styles.liveState}>
-            {active ? (
-              <>
-                <div className={styles.liveTitle}>{active.title}</div>
-                <span className={styles.liveBadge}>{active.status || 'ACTIVE'}</span>
-                <div className={styles.liveOutcomes}>
-                  {active.outcomes.map((o, i) => (
-                    <Button key={o.id} variant="ghost" className={styles.resolveBtn} onClick={() => handleResolve(i + 1, o.title)}>
-                      <span className={styles.outcomeNumber}>{i + 1}</span>
-                      {o.title}
-                    </Button>
-                  ))}
-                </div>
-                <div style={{ marginTop: 12 }}>
-                  <Button variant="danger" loading={cancel.isPending} onClick={handleCancel}>Cancel and refund</Button>
-                </div>
-              </>
-            ) : (
-              <div className={styles.liveEmpty}>
-                <i className="fas fa-chart-simple" style={{ display: 'block', marginBottom: 10 }} />
-                No active prediction. Select a preset below and start it.
+                <Button type="button" variant="ghost" disabled={savePreset.isPending || deletePreset.isPending} onClick={resetForm}>Cancel</Button>
+                <Button type="submit" icon="fas fa-save" disabled={deletePreset.isPending} loading={savePreset.isPending}>Save preset</Button>
               </div>
-            )}
+            </form>
+          </Card>
+        ) : presetsQuery.isLoading ? (
+          <div className={styles.copy}>Loading presets…</div>
+        ) : presetsQuery.isError ? (
+          <div role="alert" className={styles.copy}>Couldn't load presets. Refresh to try again.</div>
+        ) : presets.length === 0 ? (
+          <div className={styles.empty}>
+            <h3>No saved presets</h3>
+            <p>Use New preset to save a question, outcomes and voting time.</p>
           </div>
-
-          {!active && (
-            <div style={{ marginTop: 16 }}>
-              <div className={styles.copy} style={{ marginBottom: 10 }}>Selected preset</div>
-              {selectedPreset ? (
-                <div className={`${styles.preset} ${styles.presetSelected}`}>
-                  <div className={styles.presetTitle}>{selectedPreset.title}</div>
-                  <span className={styles.alias}>{selectedPreset.alias}</span>
-                </div>
-              ) : (
-                <div className={styles.empty}>Select a preset from the list to start it.</div>
-              )}
-              <Button variant="primary" icon="fas fa-play" style={{ width: '100%', marginTop: 12 }} disabled={!selectedPreset} loading={start.isPending} onClick={handleStart}>
-                Start selected preset
-              </Button>
-            </div>
-          )}
-        </Card>
+        ) : (
+          <table className={styles.presets} aria-label="Prediction presets">
+            <thead>
+              <tr>
+                <th scope="col">Question</th>
+                <th scope="col">Chat command</th>
+                <th scope="col">Voting time</th>
+                <th scope="col" aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {presets.map((p) => (
+                <tr key={p.alias}>
+                  <th scope="row">
+                    {p.title}
+                    <span className={styles.answers}>{p.outcomes.join(' · ')}</span>
+                  </th>
+                  <td><code>!p start {p.alias}</code></td>
+                  <td className={styles.duration}>
+                    {Math.floor(p.durationSeconds / 60)}:{String(p.durationSeconds % 60).padStart(2, '0')}
+                  </td>
+                  <td>
+                    <div className={styles.presetActions}>
+                      <Button variant="ghost" className={styles.edit} aria-label={`Edit ${p.alias}`} onClick={() => editPreset(p.alias)}>Edit</Button>
+                      {!active && (
+                        <Button
+                          variant="ghost"
+                          className={styles.start}
+                          disabled={!ready || !currentQuery.isSuccess || start.isPending}
+                          loading={start.isPending && start.variables === p.alias}
+                          onClick={() => handleStart(p)}
+                        >
+                          Start
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <PredictionAutomation />
       </div>
-
-      <PredictionAutomation />
     </>
   )
 }
 
 function AuthStatusBanner({ status }: { status: PredictionAuthStatus }) {
+  if (status.state === 'ready') return null
   const map = {
-    ready: { cls: styles.statusReady, icon: 'fas fa-check', title: 'Twitch predictions are ready', detail: 'FinalsRS can create and manage Channel Points predictions for your channel.' },
     reauth_required: { cls: styles.statusWarning, icon: 'fas fa-key', title: 'Twitch reauthorization required', detail: 'Approve prediction access before starting or managing predictions.' },
     unavailable: { cls: styles.statusWarning, icon: 'fas fa-circle-exclamation', title: 'Predictions are unavailable', detail: status.message || 'Channel Points Predictions require Twitch Affiliate or Partner status.' },
     temporarily_unavailable: { cls: styles.statusWarning, icon: 'fas fa-triangle-exclamation', title: 'Twitch is temporarily unavailable', detail: 'Your presets are safe. Refresh this page and try again shortly.' },

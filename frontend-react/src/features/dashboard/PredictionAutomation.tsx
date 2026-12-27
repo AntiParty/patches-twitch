@@ -6,12 +6,10 @@
  */
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Card } from '@/components/cards/Card'
 import { Button } from '@/components/buttons/Button'
 import { Field } from '@/components/forms/Field'
 import { Input } from '@/components/forms/Input'
 import { Select } from '@/components/forms/Select'
-import { Badge } from '@/components/data-display/Badge'
 import { Spinner } from '@/components/feedback/Spinner'
 import { useToast } from '@/hooks/useToast'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -83,7 +81,7 @@ export function PredictionAutomation() {
 
   const save = useMutation({
     mutationFn: predictionsApi.saveAutomation,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['predictions', 'automation'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['predictions'] }),
   })
   const handleSave = async (e: FormEvent) => {
     e.preventDefault()
@@ -104,7 +102,7 @@ export function PredictionAutomation() {
 
   const startNow = useMutation({
     mutationFn: predictionsApi.startAutomation,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['predictions', 'automation'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['predictions'] }),
   })
   const handleStartNow = async () => {
     try {
@@ -117,7 +115,7 @@ export function PredictionAutomation() {
 
   const cancel = useMutation({
     mutationFn: predictionsApi.cancelAutomation,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['predictions', 'automation'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['predictions'] }),
   })
   const handleCancel = async () => {
     const ok = await confirm({
@@ -135,196 +133,172 @@ export function PredictionAutomation() {
     }
   }
 
-  const header = (
-    <div className={styles.heading}>
-      <div>
-        <div className="card-title" style={{ fontWeight: 800 }}>Automatic Ranked Predictions</div>
-        <div className={styles.copy}>
-          Open a ranked RS prediction while live in THE FINALS and settle it when the stream ends.
-        </div>
-      </div>
-      <Badge variant="primary">Beta</Badge>
-    </div>
-  )
+  const run = query.data?.run
+  const live = query.data?.live
+  const access = accessError?.data as { error?: string; subscribeUrl?: string } | undefined
+  const summary = access ? 'Subscribers'
+    : query.isLoading ? 'Loading…'
+    : !query.data ? 'Unavailable'
+    : run ? run.status.replaceAll('_', ' ')
+    : query.data.config.enabled ? 'Enabled' : 'Off'
 
-  if (accessError) {
-    const data = accessError.data as { error?: string; subscribeUrl?: string }
-    return (
-      <Card style={{ marginTop: 18 }}>
-        {header}
+  return (
+    <details className={styles.automation}>
+      <summary>
+        <span>Ranked automation</span>
+        <span className={styles.automationStatus}>{summary}</span>
+        <span className={styles.chevron} aria-hidden="true" />
+      </summary>
+      <p className={styles.copy}>Automatically settle predictions from ranked RS changes in THE FINALS. This feature is in beta.</p>
+      {access ? (
         <div className={styles.liveState}>
           <div className={styles.liveTitle}>Subscriber early access</div>
-          <div className={styles.copy} style={{ marginTop: 6 }}>
-            {data?.error || 'Automatic predictions are available to subscribers and test users.'}
-          </div>
-          <a
-            className="btn btn-primary"
-            style={{ marginTop: 14 }}
-            href={data?.subscribeUrl || 'https://www.twitch.tv/subs/antiparty'}
-            target="_blank"
-            rel="noreferrer"
-          >
+          <p className={styles.copy}>{access.error || 'Subscribe to use automatic predictions.'}</p>
+          <a className="btn btn-primary" href={access.subscribeUrl || 'https://www.twitch.tv/subs/antiparty'} target="_blank" rel="noreferrer">
             Subscribe for access
           </a>
         </div>
-      </Card>
-    )
-  }
-
-  if (query.isLoading) {
-    return (
-      <Card style={{ marginTop: 18 }}>
-        {header}
-        <div className={styles.liveState}>
-          <Spinner /> Loading automatic prediction status…
-        </div>
-      </Card>
-    )
-  }
-
-  const run = query.data?.run ?? null
-  const live = query.data?.live ?? null
-
-  return (
-    <Card style={{ marginTop: 18 }}>
-      {header}
-      <div className={styles.layout}>
-        <form className={styles.form} style={{ borderTop: 'none', paddingTop: 0 }} onSubmit={handleSave}>
-          <label className={styles.preset} style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ width: 20, height: 20 }} />
-            <span>
-              <strong>Enable Automatic Ranked Predictions</strong>
-              <span className={styles.copy} style={{ display: 'block' }}>
-                Disabled by default. Requires a linked ranked player and Twitch prediction permission.
+      ) : query.isLoading ? (
+        <Spinner />
+      ) : !query.data ? (
+        <Button variant="ghost" onClick={() => query.refetch()}>Retry loading automation</Button>
+      ) : (
+        <div className={styles.layout}>
+          <form onSubmit={handleSave}>
+            <label className={styles.preset} style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}>
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ width: 20, height: 20 }} />
+              <span>
+                <strong>Enable ranked automation</strong>
+                <span className={styles.copy} style={{ display: 'block' }}>
+                  Requires a linked ranked player and Twitch prediction permission.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
 
-          <div style={{ marginTop: 14 }}>
-            <Field label="Prediction type">
-              <Select value={mode} onChange={(e) => applyMode(e.target.value as AutomationMode)}>
-                <option value="stream_total">Whole stream RS change</option>
-                <option value="next_result">Next ranked result (repeating)</option>
-              </Select>
-            </Field>
-            <div className={styles.copy} style={{ marginTop: 8 }}>
-              {isNextResult
-                ? 'Repeats through the stream. Waits for a confirmed RS change, refunds after 30 minutes without one, then a 2-minute cooldown.'
-                : 'Creates one prediction for the stream and settles it from total RS change when the stream ends.'}
-            </div>
-          </div>
-
-          <div className={styles.formGrid} style={{ marginTop: 14 }}>
-            <Field label="Start delay">
-              <Select value={delay} onChange={(e) => setDelay(Number(e.target.value))}>
-                {AUTOMATION_DELAYS.map((d) => (
-                  <option key={d.value} value={d.value}>{d.label}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Voting window (seconds)">
-              <Input type="number" min={30} max={1800} value={window} onChange={(e) => setWindow(Number(e.target.value))} required />
-            </Field>
-          </div>
-
-          <div style={{ marginTop: 12 }}>
-            <Field label="Prediction question">
-              <Input maxLength={45} value={question} onChange={(e) => setQuestion(e.target.value)} required />
-            </Field>
-          </div>
-
-          <div style={{ marginTop: 12 }}>
-            <Field label={isNextResult ? 'Fixed outcomes' : 'Outcome ranges (2-5)'}>
-              <div className={styles.copy} style={{ marginBottom: 10 }}>
+            <div style={{ marginTop: 14 }}>
+              <Field label="Prediction type">
+                <Select value={mode} onChange={(e) => applyMode(e.target.value as AutomationMode)}>
+                  <option value="stream_total">Whole stream RS change</option>
+                  <option value="next_result">Next ranked result (repeating)</option>
+                </Select>
+              </Field>
+              <div className={styles.copy} style={{ marginTop: 8 }}>
                 {isNextResult
-                  ? 'Zero RS change keeps the prediction waiting; only a confirmed gain or loss settles it.'
-                  : 'Leave the first minimum and last maximum blank for full coverage.'}
+                  ? 'Repeats through the stream. Waits for a confirmed RS change, refunds after 30 minutes without one, then a 2-minute cooldown.'
+                  : 'Creates one prediction for the stream and settles it from total RS change when the stream ends.'}
               </div>
-              <div className={styles.outcomes}>
-                {outcomes.map((o, i) => (
-                  <div key={i} className={`${styles.outcomeRow} ${styles.outcomeRowAuto}`}>
-                    <Input
-                      maxLength={25}
-                      placeholder="Outcome label"
-                      value={o.label}
-                      disabled={isNextResult}
-                      onChange={(e) => updateOutcome(i, { label: e.target.value })}
-                    />
-                    <Input
-                      type="number"
-                      placeholder="Min"
-                      value={o.minDelta ?? ''}
-                      disabled={isNextResult}
-                      onChange={(e) => updateOutcome(i, { minDelta: e.target.value === '' ? null : Number(e.target.value) })}
-                    />
-                    <Input
-                      type="number"
-                      placeholder="Max"
-                      value={o.maxDelta ?? ''}
-                      disabled={isNextResult}
-                      onChange={(e) => updateOutcome(i, { maxDelta: e.target.value === '' ? null : Number(e.target.value) })}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      icon="fas fa-xmark"
-                      disabled={isNextResult || outcomes.length <= 2}
-                      onClick={() => setOutcomes((arr) => arr.filter((_, idx) => idx !== i))}
-                      aria-label="Remove outcome"
-                    />
-                  </div>
-                ))}
+            </div>
+
+            <div className={styles.formGrid} style={{ marginTop: 14 }}>
+              <Field label="Start delay">
+                <Select value={delay} onChange={(e) => setDelay(Number(e.target.value))}>
+                  {AUTOMATION_DELAYS.map((d) => (
+                    <option key={d.value} value={d.value}>{d.label}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Voting window (seconds)">
+                <Input type="number" min={30} max={1800} value={window} onChange={(e) => setWindow(Number(e.target.value))} required />
+              </Field>
+            </div>
+
+            <div style={{ marginTop: 12 }}>
+              <Field label="Prediction question">
+                <Input maxLength={45} value={question} onChange={(e) => setQuestion(e.target.value)} required />
+              </Field>
+            </div>
+
+            <div style={{ marginTop: 12 }}>
+              <Field label={isNextResult ? 'Fixed outcomes' : 'Outcome ranges (2-5)'}>
+                <div className={styles.copy} style={{ marginBottom: 10 }}>
+                  {isNextResult
+                    ? 'Zero RS change keeps the prediction waiting; only a confirmed gain or loss settles it.'
+                    : 'Leave the first minimum and last maximum blank for full coverage.'}
+                </div>
+                <div className={styles.outcomes}>
+                  {outcomes.map((o, i) => (
+                    <div key={i} className={`${styles.outcomeRow} ${styles.outcomeRowAuto}`}>
+                      <Input
+                        maxLength={25}
+                        aria-label={`Outcome label for outcome ${i + 1}`} placeholder="Outcome label"
+                        value={o.label}
+                        disabled={isNextResult}
+                        onChange={(e) => updateOutcome(i, { label: e.target.value })}
+                      />
+                      <Input
+                        type="number"
+                        aria-label={`Min for outcome ${i + 1}`} placeholder="Min"
+                        value={o.minDelta ?? ''}
+                        disabled={isNextResult}
+                        onChange={(e) => updateOutcome(i, { minDelta: e.target.value === '' ? null : Number(e.target.value) })}
+                      />
+                      <Input
+                        type="number"
+                        aria-label={`Max for outcome ${i + 1}`} placeholder="Max"
+                        value={o.maxDelta ?? ''}
+                        disabled={isNextResult}
+                        onChange={(e) => updateOutcome(i, { maxDelta: e.target.value === '' ? null : Number(e.target.value) })}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={isNextResult || outcomes.length <= 2}
+                        onClick={() => setOutcomes((arr) => arr.filter((_, idx) => idx !== i))}
+                        aria-label={`Remove outcome ${i + 1}`}
+                      >×</Button>
+                    </div>
+                  ))}
+                </div>
+                {!isNextResult && outcomes.length < 5 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    icon="fas fa-plus"
+                    onClick={() => setOutcomes((arr) => [...arr, { label: '', minDelta: null, maxDelta: null }])}
+                  >
+                    Add range
+                  </Button>
+                )}
+              </Field>
+            </div>
+
+            <div className={styles.formActions}>
+              <Button type="submit" icon="fas fa-save" loading={save.isPending}>
+                Save automation
+              </Button>
+            </div>
+          </form>
+
+          <div>
+            <div className={styles.liveState}>
+              <div className={styles.liveTitle}>
+                {run ? String(run.status || 'unknown').replaceAll('_', ' ') : query.data.config.enabled ? 'Waiting for a stream' : 'Automation is disabled.'}
               </div>
-              {!isNextResult && outcomes.length < 5 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  icon="fas fa-plus"
-                  onClick={() => setOutcomes((arr) => [...arr, { label: '', minDelta: null, maxDelta: null }])}
-                >
-                  Add range
-                </Button>
-              )}
-            </Field>
-          </div>
-
-          <div className={styles.formActions}>
-            <Button type="submit" icon="fas fa-save" loading={save.isPending}>
-              Save automation
-            </Button>
-          </div>
-        </form>
-
-        <div>
-          <div className={styles.liveState}>
-            <div className={styles.liveTitle}>
-              {run ? String(run.status || 'unknown').replaceAll('_', ' ') : enabled ? 'Waiting for a stream' : 'Automation is disabled.'}
+              <div className={styles.copy} style={{ marginTop: 6 }}>
+                {run?.failureReason
+                  ? `Reason: ${run.failureReason.replaceAll('_', ' ')}`
+                  : run?.mode === 'next_result'
+                    ? `Cycle ${run.cycleIndex || 1} tracks the next confirmed RS gain or loss.`
+                    : 'Only predictions started by automation settle automatically.'}
+              </div>
+              {live && <LiveMetrics live={live} />}
             </div>
-            <div className={styles.copy} style={{ marginTop: 6 }}>
-              {run?.failureReason
-                ? `Reason: ${run.failureReason.replaceAll('_', ' ')}`
-                : run?.mode === 'next_result'
-                  ? `Cycle ${run.cycleIndex || 1} tracks the next confirmed RS gain or loss.`
-                  : 'FinalsRS uses the session starting RS and settles only its stored Twitch prediction.'}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
+              <Button variant="primary" icon="fas fa-play" loading={startNow.isPending} onClick={handleStartNow}>
+                Start now
+              </Button>
+              <Button variant="danger" loading={cancel.isPending} onClick={handleCancel}>
+                Cancel and refund
+              </Button>
             </div>
-            {live && <LiveMetrics live={live} />}
-          </div>
-          <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-            <Button variant="primary" icon="fas fa-play" loading={startNow.isPending} onClick={handleStartNow}>
-              Start Now
-            </Button>
-            <Button variant="danger" loading={cancel.isPending} onClick={handleCancel}>
-              Cancel &amp; Refund
-            </Button>
-          </div>
-          <div className={styles.copy} style={{ marginTop: 12 }}>
-            Start Now bypasses only the timer. Category, starting RS, OAuth, duplicate, and
-            active-prediction checks still apply.
+            <div className={styles.copy} style={{ marginTop: 12 }}>
+              Start now skips the delay. Stream, rank and Twitch access checks still apply.
+            </div>
           </div>
         </div>
-      </div>
-    </Card>
+      )}
+    </details>
   )
 }
 

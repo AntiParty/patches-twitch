@@ -27,7 +27,7 @@ import { getLiveStreamsForUsers, refreshToken } from '@/util/twitchUtils';
 const router = Router();
 
 const getDropsStreamers = createDropsStreamersService(async () => {
-    const channels = await Channel.findAll({ attributes: ['username'] });
+    const channels = await Channel.findAll({ attributes: ['username'], where: { banned: false } });
     return getLiveStreamsForUsers(channels.map(channel => channel.username));
 }, refreshToken);
 

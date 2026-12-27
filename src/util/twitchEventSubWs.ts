@@ -195,6 +195,10 @@ export async function handleStreamOnline(broadcasterName: string, broadcasterId:
     if (!channel) {
       channel = await Channel.findOne({ where: { username: broadcasterName } });
     }
+    if (channel?.banned) {
+      logger.info(`[EventSub] ${broadcasterName} is banned; session not started.`);
+      return;
+    }
     if (!channel?.player_id) {
       logger.warn(`No linked THE FINALS account for ${broadcasterName} / ID: ${broadcasterId}`);
       return;

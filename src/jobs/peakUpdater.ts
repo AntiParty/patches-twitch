@@ -57,7 +57,7 @@ async function loadAllCacheFiles(): Promise<{ file: string; data: any[] }[]> {
 
 export async function updatePeakRanks(): Promise<void> {
   const channels = await Channel.findAll({
-    where: { player_id: { [Op.ne]: null } },
+    where: { player_id: { [Op.ne]: null }, banned: false },
     attributes: ['username', 'player_id'],
   });
 

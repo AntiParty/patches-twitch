@@ -23,7 +23,7 @@ import {
  */
 export async function updateRankProgress(leaderboard: LeaderboardPlayer[], season: number): Promise<void> {
     const channels = await Channel.findAll({
-        where: { player_id: { [Op.ne]: null } },
+        where: { player_id: { [Op.ne]: null }, banned: false },
         attributes: ['username', 'player_id'],
     }) as any[];
 

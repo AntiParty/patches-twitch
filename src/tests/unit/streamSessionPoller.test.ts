@@ -10,6 +10,9 @@ import * as recordCommand from '../../commands/record';
 import * as discordHandler from '../../handlers/discordHandler';
 import { rankedPredictionAutomationService } from '../../services/rankedPredictionAutomation.service';
 import { runPollCycle } from '../../jobs/streamSessionPoller';
+import { updatePeakRanks } from '../../jobs/peakUpdater';
+import { updateRankProgress } from '../../services/rankGoal.service';
+import { handleStreamOnline } from '../../util/twitchEventSubWs';
 
 describe('stream session poller', () => {
   const username = 'tagless_session_test';
@@ -36,19 +39,20 @@ describe('stream session poller', () => {
     });
 
     (Channel.findAll as any) = async (options: any) => {
-      if (!options?.where && options?.attributes?.length === 1 && options.attributes[0] === 'username') {
-        return [channel];
+      if (options?.attributes?.length === 1 && options.attributes[0] === 'username') {
+        await channel.reload();
+        return options.where?.banned === false && channel.banned ? [] : [channel];
       }
       return (originalChannelFindAll as any).call(Channel, options);
     };
     (PredictionAutomationRun.findAll as any) = async () => [];
-    (twitchUtils.getLiveStreamsForUsers as any) = async () => [{
+    (twitchUtils.getLiveStreamsForUsers as any) = async (usernames: string[]) => usernames.map((username) => ({
       id: 'stream-1',
       username,
       gameId: 'game-1',
       gameName: 'THE FINALS',
       startedAt: '2026-07-28T22:38:00Z',
-    }];
+    }));
     (twitchUtils.refreshToken as any) = async () => 'test-app-token';
     (recordCommand.getLatestLeaderboardData as any) = async () => [
       { name: 'Keylo#7159', rank: 602, rankScore: 44123 },
@@ -78,5 +82,53 @@ describe('stream session poller', () => {
 
     const session = await StreamSession.findOne({ where: { channel: username } }) as any;
     assert.equal(session?.start_score, 44123);
+  });
+
+  it('ignores a banned channel that is live', async () => {
+    let alerts = 0;
+    let evaluations = 0;
+    (discordHandler.sendDiscordAlert as any) = async () => { alerts++; };
+    (rankedPredictionAutomationService.evaluateStream as any) = async () => { evaluations++; };
+    await Channel.update({ banned: true, is_live: true }, { where: { username } });
+
+    await runPollCycle();
+
+    assert.equal(await StreamSession.count({ where: { channel: username } }), 0);
+    assert.equal(alerts, 0);
+    assert.equal(evaluations, 0);
+    const channel = await Channel.findOne({ where: { username } });
+    assert.equal(channel?.is_live, false);
+  });
+
+  it('ends the running session of a channel that gets banned', async () => {
+    await StreamSession.create({ channel: username, start_score: 1, started_at: new Date(Date.now() - 10 * 60 * 1000) });
+    await Channel.update({ banned: true, session_start_rs: 1 }, { where: { username } });
+
+    await runPollCycle();
+
+    assert.equal(await StreamSession.count({ where: { channel: username } }), 0);
+    const channel = await Channel.findOne({ where: { username } });
+    assert.equal(channel?.session_start_rs, null);
+  });
+
+  it('does not start a session for a banned channel from the stream.online event', async () => {
+    await Channel.update({ banned: true, twitch_user_id: 'banned-test-id' }, { where: { username } });
+
+    await handleStreamOnline(username, 'banned-test-id');
+
+    assert.equal(await StreamSession.count({ where: { channel: username } }), 0);
+  });
+
+  it('leaves banned channels out of peak and rank progress updates', async () => {
+    const wheres: any[] = [];
+    (Channel.findAll as any) = async (options: any) => {
+      wheres.push(options?.where);
+      return [];
+    };
+
+    await updatePeakRanks();
+    await updateRankProgress([], 1);
+
+    assert.deepEqual(wheres.map((where) => where?.banned), [false, false]);
   });
 });

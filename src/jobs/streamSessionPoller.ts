@@ -31,8 +31,9 @@ const STUCK_ATTENTION_MS = 15 * 60 * 1000; // 'needs_attention' lingering this l
 const STUCK_ALERT_COOLDOWN_MS = 30 * 60 * 1000; // don't re-alert the same run more than this often
 const stuckAlerted: Map<number, number> = new Map(); // runId -> last alert timestamp
 
+/** Banned channels are never tracked: no live status, sessions, alerts or auto-predictions. */
 export async function getTrackedUsernames(): Promise<string[]> {
-  const channels = await Channel.findAll({ attributes: ['username'] });
+  const channels = await Channel.findAll({ attributes: ['username'], where: { banned: false } });
   return channels.map((c: any) => c.username);
 }
 
@@ -152,6 +153,16 @@ export async function runPollCycle(): Promise<void> {
     } catch (error) {
       logger.error(`[Poller] Failed to mark ${liveUser.username} live:`, error);
     }
+  }
+
+  // A channel banned while live is no longer polled, so clear its live flag here.
+  try {
+    await Channel.update(
+      { is_live: false, stream_thumbnail_url: null },
+      { where: { banned: true, is_live: true } },
+    );
+  } catch (error) {
+    logger.error('[Poller] Failed to clear live status for banned channels:', error);
   }
 
   // Update OFFLINE users (bulk)

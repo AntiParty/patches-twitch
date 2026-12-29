@@ -6,15 +6,14 @@ not. The files involved are `.github/workflows/deploy.yml`, `deploy.sh` and
 `scripts/deploy-run.sh`.
 
 Do the setup in order, after the pull request that adds these files is merged.
-This repository is public: do not put the server's address in any file, issue or
-pull request.
+This repository is public: do not put the server's address, account name or
+folder in any file, issue or pull request.
 
 Placeholders used in the commands:
 
-- `<app folder>`: the folder on the server that holds the bot. As of November 2026
-  it was `/home/ty/patches`. Check this, do not assume it (`pm2 describe
-  finalsrr-bot` shows the folder under `exec cwd`).
-- `<user>`: the server account that runs PM2, `ty` as of November 2026.
+- `<app folder>`: the folder on the server that holds the bot. `pm2 describe
+  finalsrr-bot` shows it under `exec cwd`.
+- `<user>`: the server account that runs PM2.
 - `<server>`: the server's hostname or IP address.
 - `<port>`: the SSH port, usually `22`.
 
@@ -77,6 +76,9 @@ pm2 status
 
 `npm ci` replaces the packages that `bun install` put there with the versions CI
 tests.
+
+If the apps do not come back, run `git reset --hard <the commit you noted>`, then
+the two `npm ci` commands, the build and the restart again.
 
 From this point the old `deploy-server.mjs` webhook can no longer deploy. It
 still answers "Deployment started", but it sends no commit, so `deploy.sh`
@@ -218,8 +220,8 @@ In GitHub: Actions, Deploy, Run workflow, branch `main`. A run by hand works
 while automatic deploys are still off.
 
 After step 2 the server is already on the newest commit, so unless something was
-merged since, expect `Nothing to do`. That shows the key, the host key and the server checks work. It
-does not install, build or restart anything.
+merged since, expect `Nothing to do`. That shows the key, the host key and the
+server checks work. It does not install, build or restart anything.
 
 The first real deploy is the next change merged to `main`. While automatic
 deploys are still off, wait for CI to pass on it, pick a quiet time, and run the

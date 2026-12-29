@@ -5,9 +5,9 @@ import {
   parseEndDate,
   parsePatchNotesFeed,
   parseRewardLine,
-  type DropsDraft,
-  type DropsDraftStore,
+  type DropsImportStore,
   type PatchNotesPost,
+  type PublishedDrops,
 } from '@/services/dropsImport.service';
 import type { DropsConfig } from '@/services/dropsConfig.service';
 import { shouldCheckDropsNow } from '@/jobs/patchNotesWatcher';
@@ -163,29 +163,37 @@ function post(slug: string, html: string, postedAt: Date, title = `Update ${slug
 function harness(options: {
   posts: PatchNotesPost[];
   now: string;
-  store?: DropsDraftStore;
-  published?: DropsConfig | null;
+  store?: DropsImportStore;
+  live?: DropsConfig | null;
   saveImage?: (url: string) => Promise<string>;
+  publish?: () => Promise<void>;
 }) {
-  let store: DropsDraftStore = options.store ?? { draft: null, handled: [] };
-  const notified: DropsDraft[] = [];
+  let store: DropsImportStore = options.store ?? { handled: [] };
+  let live = options.live ?? null;
+  const notified: PublishedDrops[] = [];
   const saved: string[] = [];
   const importer = createDropsImporter({
     fetchPosts: async () => options.posts,
     readStore: async () => store,
     writeStore: async (next) => { store = next; },
-    readPublished: async () => options.published ?? null,
+    readPublished: async () => live,
+    publish: async (config) => { await options.publish?.(); live = config; },
     saveImage: options.saveImage ?? (async (url) => { saved.push(url); return '/uploads/drop-notes-test.jpg'; }),
-    notify: async (draft) => { notified.push(draft); },
+    notify: async (published) => { notified.push(published); },
     now: () => Date.parse(options.now),
   });
-  return { importer, notified, saved, store: () => store };
+  return { importer, notified, saved, store: () => store, live: () => live };
 }
+
+const liveDrops = (names: string[], endsAt = ''): DropsConfig => ({
+  lastUpdated: '', featuredImage: '/uploads/manual.webp', endsAt,
+  drops: names.map((name) => ({ name, category: '', duration: '' })),
+});
 
 const ID_12_7 = 'https://www.reachthefinals.com/patchnotes/12-70';
 
-describe('Drops import: drafts', () => {
-  it('creates one merged draft from the newest post with drops and notifies once', async () => {
+describe('Drops import: publishing', () => {
+  it('publishes the newest post with drops, replacing the old ones, and notifies once', async () => {
     const h = harness({
       posts: [
         post('12-50', UPDATE_12_5, POSTED_12_5),
@@ -193,74 +201,91 @@ describe('Drops import: drafts', () => {
         post('cashout', '<p>Cashout tuning.</p>', new Date('2026-12-09T15:25:31Z')),
       ],
       now: '2026-12-10T12:00:00Z',
+      live: liveDrops(['Old Drop']),
     });
 
-    assert.deepEqual(await h.importer.check(), { status: 'created', title: 'Update 12.7.0', latestPostAt: '2026-12-10T10:01:47.000Z' });
-    const draft = await h.importer.getDraft();
-    assert.equal(draft?.id, ID_12_7);
-    assert.equal(draft?.campaignCount, 2);
-    assert.equal(draft?.drops.length, 4);
-    assert.equal(draft?.endsAt, '2026-12-26T23:59:00.000Z');
-    assert.equal(draft?.featuredImage, '/uploads/drop-notes-test.jpg');
+    assert.deepEqual(await h.importer.check(), { status: 'published', title: 'Update 12.7.0', latestPostAt: '2026-12-10T10:01:47.000Z' });
+    assert.deepEqual(h.live()?.drops.map((d) => [d.name, d.duration]), [
+      ['Fir the Record Spray', '1 hour'], ['Ring Responsibly Charm', '2 hours'],
+      ['Plaid Company Lower Back', '4 hours'], ['NVIDIA Charm', '30 minutes'],
+    ]);
+    assert.equal(h.live()?.endsAt, '2026-12-26T23:59:00.000Z');
+    assert.equal(h.live()?.featuredImage, '/uploads/drop-notes-test.jpg');
     assert.deepEqual(h.saved, [`${CDN}/4e236866/S12_TWITCH_DROPS_12.7_CHRISTMAS_WIDE_BANNER.jpg`]);
+    assert.deepEqual(h.store().handled, [ID_12_7]);
     assert.equal(h.notified.length, 1);
-
-    assert.deepEqual(await h.importer.check(), { status: 'pending', title: 'Update 12.7.0', latestPostAt: '2026-12-10T10:01:47.000Z' });
-    assert.equal(h.notified.length, 1);
-    assert.equal(h.saved.length, 1);
+    assert.equal(h.notified[0].campaignCount, 2);
+    assert.equal(h.notified[0].bannerFailed, false);
   });
 
-  it('does not offer a campaign that has ended, and clears its stale draft', async () => {
-    const h = harness({ posts: [post('12-50', UPDATE_12_5, POSTED_12_5)], now: '2026-11-27T12:00:00Z' });
-    await h.importer.check();
-    assert.ok(await h.importer.getDraft());
+  it('never overwrites edits made after publishing', async () => {
+    const edited = liveDrops(['Corrected name']);
+    const h = harness({
+      posts: [post('12-70', UPDATE_12_7, POSTED_12_7)], now: '2026-12-10T12:00:00Z',
+      store: { handled: [ID_12_7] }, live: edited,
+    });
+    assert.equal((await h.importer.check()).status, 'handled');
+    assert.equal(h.live(), edited);
+    assert.equal(h.notified.length, 0);
+  });
 
-    const later = harness({ posts: [post('12-50', UPDATE_12_5, POSTED_12_5)], now: '2026-12-01T00:00:00Z', store: h.store() });
-    assert.equal((await later.importer.check()).status, 'ended');
-    assert.equal(await later.importer.getDraft(), null);
-    assert.equal(later.notified.length, 0);
+  it('leaves the live drops alone when the newest campaign has ended', async () => {
+    const live = liveDrops(['Something manual']);
+    const h = harness({ posts: [post('12-50', UPDATE_12_5, POSTED_12_5)], now: '2026-12-01T00:00:00Z', live });
+    assert.equal((await h.importer.check()).status, 'ended');
+    assert.equal(h.live(), live);
+    assert.equal(h.notified.length, 0);
   });
 
   it('skips a campaign admins already published by hand', async () => {
-    const published: DropsConfig = {
-      lastUpdated: '', featuredImage: '/uploads/manual.webp', endsAt: '',
-      drops: ['Fir the Record Spray', 'ring responsibly charm', 'Plaid Company Lower Back', 'NVIDIA Charm']
-        .map((name) => ({ name, category: '', duration: '' })),
-    };
-    const h = harness({ posts: [post('12-70', UPDATE_12_7, POSTED_12_7)], now: '2026-12-10T12:00:00Z', published });
-    assert.equal((await h.importer.check()).status, 'published');
-    assert.equal(await h.importer.getDraft(), null);
+    const live = liveDrops(['Fir the Record Spray', 'ring responsibly charm', 'Plaid Company Lower Back', 'NVIDIA Charm']);
+    const h = harness({ posts: [post('12-70', UPDATE_12_7, POSTED_12_7)], now: '2026-12-10T12:00:00Z', live });
+    assert.equal((await h.importer.check()).status, 'current');
+    assert.equal(h.live(), live);
     assert.deepEqual(h.store().handled, [ID_12_7]);
     assert.equal(h.notified.length, 0);
   });
 
-  it('does not bring back a draft admins dismissed or applied', async () => {
-    const h = harness({ posts: [post('12-70', UPDATE_12_7, POSTED_12_7)], now: '2026-12-10T12:00:00Z' });
-    await h.importer.check();
-    assert.equal(await h.importer.dismiss('someone-else'), false);
-    assert.equal(await h.importer.dismiss(ID_12_7), true);
-    assert.equal(await h.importer.getDraft(), null);
-    assert.equal((await h.importer.check()).status, 'handled');
-    assert.equal(h.notified.length, 1);
-  });
-
-  it('still creates the draft when the banner download fails', async () => {
+  it('still publishes when the banner download fails, and says so', async () => {
     const h = harness({
       posts: [post('12-70', UPDATE_12_7, POSTED_12_7)],
       now: '2026-12-10T12:00:00Z',
       saveImage: async () => { throw new Error('timeout'); },
     });
-    assert.equal((await h.importer.check()).status, 'created');
-    const draft = await h.importer.getDraft();
-    assert.equal(draft?.featuredImage, '');
-    assert.match(draft?.imageSourceUrl ?? '', /squarespace-cdn\.com/);
+    assert.equal((await h.importer.check()).status, 'published');
+    assert.equal(h.live()?.featuredImage, '');
+    assert.equal(h.live()?.drops.length, 4);
+    assert.equal(h.notified[0].bannerFailed, true);
   });
 
-  it('stops offering an undated campaign after a month', async () => {
+  it('tries again after a failed publish', async () => {
+    let fail = true;
+    const h = harness({
+      posts: [post('12-70', UPDATE_12_7, POSTED_12_7)], now: '2026-12-10T12:00:00Z',
+      publish: async () => { if (fail) throw new Error('disk full'); },
+    });
+    await assert.rejects(h.importer.check(), /disk full/);
+    assert.deepEqual(h.store().handled, []);
+    assert.equal(h.notified.length, 0);
+    fail = false;
+    assert.equal((await h.importer.check()).status, 'published');
+  });
+
+  it('takes an undated campaign down after a month, unless an admin set an end date', async () => {
     const undated = heading('TWITCH DROPS', 'SONIA') + '<ul><li><p>Watch 1 hour to get the Trip Report Sticker</p></li></ul>';
-    const posted = new Date('2026-07-09T15:00:00Z');
-    assert.equal((await harness({ posts: [post('11-00', undated, posted)], now: '2026-07-20T00:00:00Z' }).importer.check()).status, 'created');
-    assert.equal((await harness({ posts: [post('11-00', undated, posted)], now: '2026-08-20T00:00:00Z' }).importer.check()).status, 'ended');
+    const posts = [post('11-00', undated, new Date('2026-07-09T15:00:00Z'))];
+    const h = harness({ posts, now: '2026-07-20T00:00:00Z' });
+    assert.equal((await h.importer.check()).status, 'published');
+    assert.equal(h.live()?.endsAt, '');
+
+    const later = harness({ posts, now: '2026-08-20T00:00:00Z', store: h.store(), live: h.live() });
+    assert.equal((await later.importer.check()).status, 'ended');
+    assert.deepEqual(later.live()?.drops, []);
+
+    const dated = liveDrops(['Trip Report Sticker'], '2026-09-01T00:00:00.000Z');
+    const kept = harness({ posts, now: '2026-08-20T00:00:00Z', store: h.store(), live: dated });
+    await kept.importer.check();
+    assert.equal(kept.live(), dated);
   });
 
   it('reports none when no recent post lists drops', async () => {

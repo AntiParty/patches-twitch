@@ -1,8 +1,7 @@
 // dropsImport.service.ts
 // Finds Twitch Drops campaigns in THE FINALS patch notes on reachthefinals.com
-// and keeps one pending draft for admins to review in /admin/drops. Nothing is
-// published automatically: admins load the draft into the Drops form and save
-// it, or dismiss it.
+// and publishes them to the live drops page. Each post is published once, so
+// edits admins make afterwards in /admin/drops are never overwritten.
 //
 // The source is the site's RSS feed, which has the full text of the latest 20
 // posts. (Embark's Steam announcements are sometimes only a summary without the
@@ -11,7 +10,7 @@
 //   <figure><img data-image="https://images.squarespace-cdn.com/…/BANNER.jpg" …></figure>
 //   <ul><li><p>Watch <strong>1 hour</strong> to get the <strong>Fir the Record Spray</strong></p></li>…</ul>
 //   <p><em>Available now until December 26th, 2026. Terms and conditions on </em>…</p>
-// A post can hold more than one campaign; they are merged into one draft.
+// A post can hold more than one campaign; they are merged into one list.
 import axios from 'axios';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -25,8 +24,8 @@ const USER_AGENT = 'FinalsRS drops importer (+https://finalsrs.com)';
 const MAX_FEED_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_HANDLED = 50;
-/** A post with drops but no readable end date stops being offered after this long. */
-const UNDATED_DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Drops from a post with no readable end date are taken down after this long. */
+const UNDATED_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const WEB_BASE_URL = (process.env.PUBLIC_BASE_URL || process.env.BASE_URL || '').replace(/\/$/, '');
 
 // ---------- the feed ----------
@@ -308,38 +307,28 @@ export function parseDropsPost(html: string, postedAt: Date): ParsedDropsPost | 
   };
 }
 
-// ---------- draft store ----------
+// ---------- publishing ----------
 
-export interface DropsDraft {
-  /** The post's URL. */
-  id: string;
+/** What was published from a post, for the Discord message. */
+export interface PublishedDrops {
   title: string;
   url: string;
-  postedAt: string;
-  heading: string;
-  /** How many campaigns from the post were merged into this draft. */
+  /** How many campaigns from the post were merged. */
   campaignCount: number;
-  drops: DropConfigItem[];
-  endsAt: string;
-  endsAtText: string;
-  /** Where the banner came from. */
-  imageSourceUrl: string;
-  /** Our copy under /uploads, or '' when there was no banner or the download failed. */
-  featuredImage: string;
-  foundAt: string;
+  config: DropsConfig;
+  /** The post had a banner but it could not be copied. */
+  bannerFailed: boolean;
 }
 
-export interface DropsDraftStore {
-  draft: DropsDraft | null;
-  /** Posts admins already applied or dismissed, newest last. */
+export interface DropsImportStore {
+  /** Posts already dealt with, newest last. */
   handled: string[];
 }
 
 export type DropsImportStatus =
-  | 'created'    // a new draft is waiting for review
-  | 'pending'    // the draft for this post is already waiting
-  | 'handled'    // admins already applied or dismissed this post
-  | 'published'  // the live drops already list these rewards
+  | 'published'  // new drops just went live
+  | 'handled'    // this post was dealt with earlier
+  | 'current'    // the live drops already list these rewards
   | 'ended'      // the newest campaign is over (or undated and old)
   | 'none';      // no recent post lists drops
 
@@ -352,12 +341,13 @@ export interface DropsImportResult {
 
 export interface DropsImporterDependencies {
   fetchPosts: () => Promise<PatchNotesPost[]>;
-  readStore: () => Promise<DropsDraftStore>;
-  writeStore: (store: DropsDraftStore) => Promise<void>;
+  readStore: () => Promise<DropsImportStore>;
+  writeStore: (store: DropsImportStore) => Promise<void>;
   readPublished: () => Promise<DropsConfig | null>;
+  publish: (config: DropsConfig) => Promise<void>;
   /** Copies the banner to our uploads and returns its public path. */
   saveImage: (url: string) => Promise<string>;
-  notify: (draft: DropsDraft) => Promise<void>;
+  notify: (published: PublishedDrops) => Promise<void>;
   now: () => number;
 }
 
@@ -366,9 +356,8 @@ function sameRewards(a: DropConfigItem[], b: DropConfigItem[]): boolean {
   return names(a) !== '' && names(a) === names(b);
 }
 
-function remember(store: DropsDraftStore, id: string): DropsDraftStore {
-  const handled = [...store.handled.filter((h) => h !== id), id].slice(-MAX_HANDLED);
-  return { draft: store.draft?.id === id ? null : store.draft, handled };
+function remember(store: DropsImportStore, id: string): DropsImportStore {
+  return { handled: [...store.handled.filter((h) => h !== id), id].slice(-MAX_HANDLED) };
 }
 
 export function createDropsImporter(deps: DropsImporterDependencies) {
@@ -388,23 +377,23 @@ export function createDropsImporter(deps: DropsImporterDependencies) {
       if (!parsed) continue;
       // Only the newest post with drops matters; older ones are older campaigns.
       const title = post.title.trim();
-      const store = await deps.readStore();
       const now = deps.now();
-      const ended = parsed.endsAt
-        ? Date.parse(parsed.endsAt) <= now
-        : now - post.postedAt.getTime() > UNDATED_DRAFT_MAX_AGE_MS;
-      if (ended) {
-        // A draft nobody acted on before the campaign ended is no longer useful.
-        if (store.draft?.id === post.id) await deps.writeStore({ ...store, draft: null });
+      const live = await deps.readPublished();
+      const alreadyLive = live !== null && sameRewards(live.drops, parsed.drops);
+
+      if (parsed.endsAt ? Date.parse(parsed.endsAt) <= now : now - post.postedAt.getTime() > UNDATED_MAX_AGE_MS) {
+        // Dated drops hide themselves. Undated ones would stay up forever.
+        if (alreadyLive && !parsed.endsAt && !live.endsAt) {
+          await deps.publish({ lastUpdated: new Date(now).toISOString(), featuredImage: '', endsAt: '', drops: [] });
+        }
         return { status: 'ended', title };
       }
-      if (store.draft?.id === post.id) return { status: 'pending', title };
-      if (store.handled.includes(post.id)) return { status: 'handled', title };
 
-      const published = await deps.readPublished();
-      if (published && sameRewards(published.drops, parsed.drops)) {
+      const store = await deps.readStore();
+      if (store.handled.includes(post.id)) return { status: 'handled', title };
+      if (alreadyLive) {
         await deps.writeStore(remember(store, post.id));
-        return { status: 'published', title };
+        return { status: 'current', title };
       }
 
       let featuredImage = '';
@@ -416,47 +405,33 @@ export function createDropsImporter(deps: DropsImporterDependencies) {
         }
       }
 
-      const draft: DropsDraft = {
-        id: post.id,
+      const config = normalizeDropsConfig({
+        lastUpdated: new Date(now).toISOString(),
+        featuredImage,
+        endsAt: parsed.endsAt,
+        drops: parsed.drops,
+      });
+      // Publish first: if remembering fails, the next check sees the drops are already live.
+      await deps.publish(config);
+      await deps.writeStore(remember(store, post.id));
+      await deps.notify({
         title,
         url: post.url,
-        postedAt: post.postedAt.toISOString(),
-        heading: parsed.heading,
         campaignCount: parsed.campaigns.length,
-        drops: parsed.drops,
-        endsAt: parsed.endsAt,
-        endsAtText: parsed.endsAtText,
-        imageSourceUrl: parsed.imageUrl,
-        featuredImage,
-        foundAt: new Date(now).toISOString(),
-      };
-      await deps.writeStore({ ...store, draft });
-      await deps.notify(draft).catch((error) => logger.warn('[drops] Discord notify failed:', error));
-      return { status: 'created', title };
+        config,
+        bannerFailed: Boolean(parsed.imageUrl) && !featuredImage,
+      }).catch((error) => logger.warn('[drops] Discord notify failed:', error));
+      return { status: 'published', title };
     }
     return { status: 'none' };
   }
 
-  async function resolve(id: string): Promise<boolean> {
-    const store = await deps.readStore();
-    if (store.draft?.id !== id) return false;
-    await deps.writeStore(remember(store, id));
-    return true;
-  }
-
   return {
-    /** Looks for a new drops campaign in the patch notes and stores it as the pending draft. */
+    /** Looks for a new drops campaign in the patch notes and publishes it. */
     check(): Promise<DropsImportResult> {
       if (!running) running = check().finally(() => { running = null; });
       return running;
     },
-    async getDraft(): Promise<DropsDraft | null> {
-      return (await deps.readStore()).draft;
-    },
-    /** Admins saved the drops form from this draft. */
-    markApplied: resolve,
-    /** Admins decided not to use this draft. */
-    dismiss: resolve,
   };
 }
 
@@ -472,24 +447,21 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/gif': '.gif',
 };
 
-async function readStore(): Promise<DropsDraftStore> {
+async function readStore(): Promise<DropsImportStore> {
   try {
     const parsed = JSON.parse(await fs.readFile(STORE_PATH, 'utf8'));
-    return {
-      draft: parsed?.draft && typeof parsed.draft.id === 'string' ? parsed.draft : null,
-      handled: Array.isArray(parsed?.handled) ? parsed.handled.filter((h: unknown) => typeof h === 'string') : [],
-    };
+    return { handled: Array.isArray(parsed?.handled) ? parsed.handled.filter((h: unknown) => typeof h === 'string') : [] };
   } catch (error: any) {
-    if (error?.code !== 'ENOENT') logger.warn('[drops] Unreadable drafts file, starting fresh:', error);
-    return { draft: null, handled: [] };
+    if (error?.code !== 'ENOENT') logger.warn('[drops] Unreadable import state, starting fresh:', error);
+    return { handled: [] };
   }
 }
 
-async function writeStore(store: DropsDraftStore): Promise<void> {
-  await fs.mkdir(path.dirname(STORE_PATH), { recursive: true });
-  const temp = `${STORE_PATH}.${process.pid}.tmp`;
-  await fs.writeFile(temp, JSON.stringify(store, null, 2), 'utf8');
-  await fs.rename(temp, STORE_PATH);
+async function writeJson(file: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(temp, JSON.stringify(value, null, 2), 'utf8');
+  await fs.rename(temp, file);
 }
 
 async function readPublished(): Promise<DropsConfig | null> {
@@ -521,20 +493,26 @@ async function saveImage(url: string): Promise<string> {
   return `/uploads/${name}`;
 }
 
-async function notify(draft: DropsDraft): Promise<void> {
-  const rewards = `${draft.drops.length} ${draft.drops.length === 1 ? 'reward' : 'rewards'}`;
-  const campaigns = draft.campaignCount > 1 ? ` from ${draft.campaignCount} campaigns` : '';
+async function notify({ title, url, campaignCount, config, bannerFailed }: PublishedDrops): Promise<void> {
+  const campaigns = campaignCount > 1 ? ` (${campaignCount} campaigns)` : '';
   await sendInfoToDiscord(
-    `New Twitch Drops found in ${draft.title}`,
-    `${rewards}${campaigns}${draft.endsAtText ? `, "${draft.endsAtText}"` : ', no end date found'}. Review: ${WEB_BASE_URL}/admin/drops`,
+    `New Twitch Drops published from ${title}${campaigns}`,
+    [
+      config.drops.map((d) => `${d.name} (${d.duration})`).join(', '),
+      config.endsAt ? `Ends ${config.endsAt.slice(0, 10)}.` : 'No end date found, so please set one.',
+      bannerFailed ? 'The banner could not be copied, so please upload one.' : '',
+      `Post: ${url}`,
+      `Edit: ${WEB_BASE_URL}/admin/drops`,
+    ].filter(Boolean).join('\n'),
   );
 }
 
 export const dropsImporter = createDropsImporter({
   fetchPosts: fetchPatchNotesPosts,
   readStore,
-  writeStore,
+  writeStore: (store) => writeJson(STORE_PATH, store),
   readPublished,
+  publish: (config) => writeJson(PUBLISHED_PATH, config),
   saveImage,
   notify,
   now: Date.now,

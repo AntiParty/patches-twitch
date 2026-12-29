@@ -1,11 +1,13 @@
 import { strict as assert } from 'assert';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 // mocha runs from the repo root, and __dirname is missing if this file loads as ESM
 const worker = path.resolve('scripts/deploy-run.sh');
+const helper = path.resolve('scripts/deploy-status.mjs');
+const entry = path.resolve('deploy.sh');
 
 const SERVER = 'finalsrr-server';
 const BOT = 'finalsrr-bot';
@@ -89,6 +91,11 @@ case "$* $input" in
   *) exit 7 ;;
 esac
 file="$STUB/$app"
+# $STUB/drop: B's bot answers once after the restart, then keeps failing
+if [ "$app" = bot ] && [ -e "$STUB/drop" ] && [ -e "$STUB/restarted" ] && [ "$(cat "$APP_ROOT/version.txt")" = B ]; then
+  echo poll >>"$STUB/drop"
+  if [ "$(wc -l <"$STUB/drop")" -gt 1 ]; then echo '{"status":"error"}'; exit 0; fi
+fi
 if [ -e "$STUB/restarted" ]; then
   file="$STUB/$app-$(cat "$APP_ROOT/version.txt")"
   if [ "$app" = bot ] && [ -e "$STUB/blip" ]; then
@@ -104,6 +111,27 @@ case $(cat "$file" 2>/dev/null) in
 esac
 `;
 
+// Stands in for deploy-run.sh: records how it was started, then does what $STUB says.
+const workerStub = `#!/usr/bin/env bash
+printf '[%s]' "$@" >>"$STUB/worker.args"
+echo "$APP_ROOT" >"$STUB/worker.root"
+dirname "$0" >"$STUB/worker.dir"
+umask >"$STUB/worker.umask"
+echo worker-stdout-text
+echo worker-stderr-text >&2
+echo "First status line" >>"$DEPLOY_STATUS_FILE"
+if [ -e "$STUB/hold" ]; then
+  touch "$STUB/running"
+  for _ in $(seq 200); do
+    [ -e "$STUB/go" ] && break
+    sleep 0.05
+  done
+fi
+echo "Last status line" >>"$DEPLOY_STATUS_FILE"
+touch "$STUB/done"
+exit "$(cat "$STUB/exit" 2>/dev/null || echo 0)"
+`;
+
 describe('deploy-run.sh', function () {
   this.timeout(30000);
 
@@ -114,6 +142,8 @@ describe('deploy-run.sh', function () {
   let env: NodeJS.ProcessEnv;
   let A: string;
   let B: string;
+  let source: string;
+  let commit: (version: string) => string;
 
   before(function () {
     // needs flock and real process semantics; CI runs these on Linux
@@ -164,7 +194,7 @@ describe('deploy-run.sh', function () {
     }
 
     const origin = path.join(root, 'origin.git');
-    const source = path.join(root, 'source');
+    source = path.join(root, 'source');
     git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
     git(root, 'clone', '--quiet', origin, source);
     git(source, 'checkout', '--quiet', '-B', 'main');
@@ -173,7 +203,7 @@ describe('deploy-run.sh', function () {
       write(source, `${dir}/package.json`, '{}\n');
       write(source, `${dir}/package-lock.json`, '{"v":1}\n');
     }
-    const commit = (version: string) => {
+    commit = (version: string) => {
       write(source, 'version.txt', `${version}\n`);
       git(source, 'add', '-A');
       git(source, 'commit', '--quiet', '-m', version);
@@ -412,6 +442,13 @@ describe('deploy-run.sh', function () {
     assert.equal(read(marker()).trim(), A);
   });
 
+  it('rolls back when the bot fails 3 health polls in a row during the watch', () => {
+    flag('drop');
+    deploy(B, 20);
+    assert.match(read(statusFile), /Watching the apps\n.*finalsrr-bot health is failing/);
+    assertRolledBack();
+  });
+
   describe('after an interrupted deploy', () => {
     beforeEach(() => {
       if (process.platform === 'win32') return;
@@ -485,5 +522,179 @@ describe('deploy-run.sh', function () {
     for (const secret of [CONTROL_SECRET, WEBHOOK, 'webhook-token-value', 'jlist-secret', 'health-body-secret']) {
       assert.ok(!printed.includes(secret), `printed ${secret}`);
     }
+  });
+
+  describe('deploy.sh', () => {
+    const sha = 'a1b2c3d4e5'.repeat(4);
+    let script: string;
+
+    const install = (from: string, to: string) => {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(from, to);
+      fs.chmodSync(to, 0o755);
+    };
+
+    beforeEach(() => {
+      if (process.platform === 'win32') return;
+      script = path.join(app, 'deploy.sh');
+      install(entry, script);
+      install(helper, path.join(app, 'scripts/deploy-status.mjs'));
+      write(app, 'scripts/deploy-run.sh', workerStub);
+      fs.chmodSync(path.join(app, 'scripts/deploy-run.sh'), 0o755);
+    });
+
+    const logDir = () => path.join(app, 'logs/deploy');
+    const logFiles = (ext: string) =>
+      (fs.existsSync(logDir()) ? fs.readdirSync(logDir()) : []).filter(name => name.endsWith(ext)).sort();
+    const workerArgs = () => read(path.join(stub, 'worker.args'));
+    const workerDir = () => read(path.join(stub, 'worker.dir')).trim();
+
+    async function until(done: () => boolean, what: string) {
+      for (let tries = 0; !done(); tries++) {
+        assert.ok(tries < 400, `timed out waiting for ${what}`);
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    }
+
+    it('is executable', () => {
+      assert.ok(fs.statSync(entry).mode & 0o100);
+    });
+
+    const rejected: [string, string | undefined][] = [
+      ['no SHA', undefined],
+      ['an empty command', ''],
+      ['a branch name', 'main'],
+      ['39 characters', sha.slice(1)],
+      ['41 characters', `${sha}a`],
+      ['uppercase', sha.toUpperCase()],
+      ['a SHA followed by a command', `${sha}; id`],
+      ['a SHA followed by a new line', `${sha}\nid`],
+    ];
+    for (const [name, value] of rejected) {
+      for (const via of ['argument', 'SSH command']) {
+        it(`rejects ${name} as ${via === 'argument' ? 'an' : 'the'} ${via}`, () => {
+          if (via === 'SSH command' && value !== undefined) env.SSH_ORIGINAL_COMMAND = value;
+          const result = exec(script, via === 'argument' && value !== undefined ? [value] : []);
+          assert.equal(result.code, 10, result.output);
+          // the fixed message only, so nothing of the input is echoed
+          assert.equal(result.output, 'Refused: expected a full commit SHA\n');
+          assert.equal(workerArgs(), '');
+        });
+      }
+    }
+
+    it('gives the worker the SHA from the argument and the app folder', () => {
+      const result = exec(script, [sha]);
+      assert.equal(result.code, 0, result.output);
+      assert.equal(workerArgs(), `[${sha}]`);
+      assert.equal(read(path.join(stub, 'worker.root')).trim(), fs.realpathSync(app));
+    });
+
+    it('prefers the SHA in SSH_ORIGINAL_COMMAND to the argument', () => {
+      env.SSH_ORIGINAL_COMMAND = sha;
+      const result = exec(script, ['b'.repeat(40)]);
+      assert.equal(result.code, 0, result.output);
+      assert.equal(workerArgs(), `[${sha}]`);
+    });
+
+    it('rejects an empty SSH_ORIGINAL_COMMAND even with a valid argument', () => {
+      env.SSH_ORIGINAL_COMMAND = '';
+      const result = exec(script, [sha]);
+      assert.equal(result.code, 10, result.output);
+      assert.equal(workerArgs(), '');
+    });
+
+    for (const code of [0, 10, 20, 30]) {
+      it(`exits ${code} like the worker and prints every status line`, () => {
+        flag('exit', String(code));
+        const result = exec(script, [sha]);
+        assert.equal(result.code, code, result.output);
+        assert.equal(result.output, 'First status line\nLast status line\n');
+      });
+    }
+
+    it('keeps the worker exit code when nobody reads the output', () => {
+      flag('exit', '20');
+      const result = exec('bash', ['-c', '"$0" "$1" | true; exit "${PIPESTATUS[0]}"', script, sha]);
+      assert.equal(result.code, 20, result.output);
+    });
+
+    it('logs the worker output in owner-only files without printing it', () => {
+      const result = exec(script, [sha]);
+      assert.doesNotMatch(result.output, /worker-std/);
+
+      const [log] = logFiles('.log');
+      assert.match(log, /^\d{8}T[\d.]+Z-a1b2c3d\.log$/);
+      const text = read(path.join(logDir(), log));
+      assert.match(text, /worker-stdout-text/);
+      assert.match(text, /worker-stderr-text/);
+
+      for (const name of [log, log.replace(/log$/, 'status')]) {
+        assert.equal(fs.statSync(path.join(logDir(), name)).mode & 0o077, 0, name);
+      }
+      // the checkout and the build must not inherit the owner-only umask
+      assert.equal(read(path.join(stub, 'worker.umask')), exec('bash', ['-c', 'umask']).output);
+    });
+
+    it('keeps the newest 20 logs and status files', () => {
+      const old = Array.from({ length: 25 }, (_, i) => `20200101T0000${String(i).padStart(2, '0')}Z-0000000`);
+      for (const name of old) {
+        write(logDir(), `${name}.log`, '');
+        write(logDir(), `${name}.status`, '');
+      }
+      exec(script, [sha]);
+      for (const ext of ['.log', '.status']) {
+        const kept = logFiles(ext);
+        assert.equal(kept.length, 20, ext);
+        assert.deepEqual(kept.slice(0, 19), old.slice(6).map(name => name + ext));
+      }
+    });
+
+    it('runs a copy of the worker and removes it afterwards', () => {
+      flag('exit', '20');
+      exec(script, [sha]);
+      assert.ok(workerDir(), 'the worker never ran');
+      assert.notEqual(workerDir(), path.join(app, 'scripts'));
+      assert.equal(fs.existsSync(workerDir()), false);
+    });
+
+    it('lets the worker finish after SIGHUP hits its process group', async () => {
+      flag('hold');
+      // detached gives deploy.sh its own process group, as sshd does
+      const child = spawn(script, [sha], { env, detached: true, stdio: 'ignore' });
+      const exited = new Promise(resolve => child.on('exit', (_code, signal) => resolve(signal)));
+      try {
+        await until(() => fs.existsSync(path.join(stub, 'running')), 'the worker to start');
+        process.kill(-child.pid!, 'SIGHUP');
+        assert.equal(await exited, 'SIGHUP');
+        flag('go');
+        await until(() => fs.existsSync(path.join(stub, 'done')), 'the worker to finish');
+        await until(() => !fs.existsSync(workerDir()), 'the copy to be removed');
+      } finally {
+        flag('go');
+      }
+    });
+
+    it('finishes with the original worker when the deployed commit changes it', () => {
+      // here the real worker is part of the checkout, and the new commit breaks every deploy file
+      install(entry, path.join(source, 'deploy.sh'));
+      install(worker, path.join(source, 'scripts/deploy-run.sh'));
+      install(helper, path.join(source, 'scripts/deploy-status.mjs'));
+      commit('with-scripts');
+      fs.rmSync(script);
+      fs.rmSync(path.join(app, 'scripts'), { recursive: true });
+      git(app, 'pull', '--quiet', '--ff-only', 'origin', 'main');
+      write(source, 'deploy.sh', 'exit 99\n');
+      write(source, 'scripts/deploy-run.sh', 'exit 99\n');
+      write(source, 'scripts/deploy-status.mjs', 'process.exit(99);\n');
+      const next = commit('C');
+
+      const result = exec(script, [next]);
+      assert.equal(result.code, 0, result.output);
+      assert.equal(head(), next);
+      assert.match(result.output, /Deployed/);
+      assert.match(discord(), /Deployed/);
+      assert.equal(read(path.join(app, 'scripts/deploy-run.sh')), 'exit 99\n');
+    });
   });
 });

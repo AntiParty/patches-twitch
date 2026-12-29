@@ -17,7 +17,11 @@ const npmStub = `#!/usr/bin/env bash
 echo "\${PWD#"$APP_ROOT"}|$*" >>"$STUB/npm.log"
 version=$(cat "$APP_ROOT/version.txt")
 if [ "$1" = ci ]; then
-  [ -e "$STUB/fail-ci-$version" ] && exit 1
+  if [ -e "$STUB/fail-ci-$version" ]; then
+    # PM2 restarting a crashed bot while packages are being replaced
+    [ -e "$STUB/crash-during-ci" ] && echo 1 >"$STUB/count-${BOT}"
+    exit 1
+  fi
   mkdir -p node_modules && touch node_modules/.package-lock.json
   exit 0
 fi
@@ -40,6 +44,16 @@ if [ "$1" = restart ]; then
   touch "$STUB/restarted"
   rm -f "$STUB/status-$2"
   exit 0
+fi
+# one empty jlist: the very first call, or the first one of the watch
+if [ -e "$STUB/blank-first" ]; then
+  rm "$STUB/blank-first"
+  exit 0
+fi
+if [ -e "$STUB/restarted" ] && [ -e "$STUB/blank-watch" ]; then
+  n=$(($(cat "$STUB/blank-watch") + 1))
+  echo "$n" >"$STUB/blank-watch"
+  [ "$n" = 5 ] && exit 0
 fi
 list=""
 for app in ${SERVER} ${BOT}; do
@@ -80,11 +94,11 @@ if [ -e "$STUB/restarted" ]; then
   if [ "$app" = bot ] && [ -e "$STUB/blip" ]; then
     n=$(($(cat "$STUB/blip") + 1))
     echo "$n" >"$STUB/blip"
-    if [ "$n" = 3 ]; then echo "curl: (7) refused $input" >&2; exit 7; fi
+    if [ "$n" = 2 ]; then echo "curl: (7) refused $input" >&2; exit 7; fi
   fi
 fi
 case $(cat "$file" 2>/dev/null) in
-  failing) echo '{"status":"error","note":"health-body-secret"}' ;;
+  failing) echo "curl: $input" >&2; echo '{"status":"error","note":"health-body-secret"}' ;;
   starting) echo '{"status":"ok","note":"health-body-secret","checks":[{"name":"bot","detail":"starting"}]}' ;;
   *) echo '{"status":"ok","note":"health-body-secret","checks":[{"name":"bot","detail":"12/12"}]}' ;;
 esac
@@ -132,9 +146,10 @@ describe('deploy-run.sh', function () {
       STUB: stub,
       APP_ROOT: app,
       DEPLOY_STATUS_FILE: statusFile,
-      DEPLOY_STARTUP_TIMEOUT: '2',
-      DEPLOY_WATCH_SECONDS: '2',
-      DEPLOY_POLL_SECONDS: '0.2',
+      // short is safe: healthy apps pass on the first try, and the watch follows any open failure
+      DEPLOY_STARTUP_TIMEOUT: '1',
+      DEPLOY_WATCH_SECONDS: '0.5',
+      DEPLOY_POLL_SECONDS: '0.1',
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'test',
       GIT_AUTHOR_EMAIL: 'test@example.com',
@@ -259,6 +274,41 @@ describe('deploy-run.sh', function () {
     });
   }
 
+  for (const [name, line] of [['missing', ''], ['empty', 'BOT_CONTROL_SECRET=\n']]) {
+    it(`refuses when BOT_CONTROL_SECRET is ${name}`, () => {
+      write(app, '.env', `ADMIN_LOG_WEBHOOK="${WEBHOOK}"\n${line}`);
+      deploy(B, 10);
+      assert.equal(head(), A);
+      assert.deepEqual(npmCalls(), []);
+      assert.deepEqual(restarts(), []);
+      assert.equal(fs.existsSync(marker()), false);
+      assert.match(read(statusFile), /BOT_CONTROL_SECRET is not set in \.env/);
+    });
+  }
+
+  it('retries an empty PM2 list before refusing', () => {
+    flag('blank-first');
+    deploy();
+    assert.equal(head(), B);
+    assert.equal(fs.existsSync(path.join(stub, 'blank-first')), false);
+  });
+
+  it('retries an empty PM2 list during the watch', () => {
+    flag('blank-watch', '0');
+    deploy();
+    assert.equal(head(), B);
+    assert.ok(Number(read(path.join(stub, 'blank-watch'))) > 5, 'the empty list never happened');
+  });
+
+  it('restarts both apps if one restarted while the failed install ran', () => {
+    flag('fail-ci-B');
+    flag('crash-during-ci');
+    deploy(B, 20);
+    assert.equal(head(), A);
+    assert.equal(dist(), 'A');
+    assert.deepEqual(restarts(), bothOnce);
+  });
+
   it('ignores untracked files', () => {
     write(app, 'notes.txt', 'mine');
     deploy();
@@ -341,7 +391,7 @@ describe('deploy-run.sh', function () {
     flag('blip', '0');
     deploy();
     assert.equal(head(), B);
-    assert.ok(Number(read(path.join(stub, 'blip'))) > 3, 'the failed request never happened');
+    assert.ok(Number(read(path.join(stub, 'blip'))) > 2, 'the failed request never happened');
   });
 
   it('does not roll back for a check that was already failing', () => {
@@ -385,6 +435,21 @@ describe('deploy-run.sh', function () {
       flag('bot-B', 'failing');
       deploy(B, 20);
       assertRolledBack();
+    });
+
+    it('counts a check that is already failing when the retry starts', () => {
+      flag('bot', 'failing');
+      flag('bot-B', 'failing');
+      deploy(B, 20);
+      assertRolledBack();
+    });
+
+    it('refuses an older commit and keeps the marker', () => {
+      deploy(A, 10);
+      assert.equal(head(), B);
+      assert.equal(read(marker()).trim(), A);
+      assert.deepEqual(npmCalls(), []);
+      assert.deepEqual(restarts(), []);
     });
 
     it('restarts the old commit even if the retry fails before its restart', () => {

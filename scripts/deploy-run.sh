@@ -17,7 +17,7 @@ PACKAGES=(. frontend-react)
 FRONTEND=frontend-react
 MARKER=data/.deploy-in-progress
 
-declare -A skip_app=() skip_health=() attempted=()
+declare -A skip_app=() skip_health=() attempted=() counts_before_update=()
 target="" rollback_to="" resumed="" restarted="" swapped="" had_dist="" reason="" already_failing=""
 webhook_url="" control_secret=""
 
@@ -39,7 +39,16 @@ deadline_in() { awk -v now="$(now_ms)" -v s="$1" 'BEGIN { printf "%.0f", now + s
 read_env() { node "$HELPER" env "$1" <.env; }
 
 # Prints "<status> <restart count>". fd 9 is the lock: a PM2 daemon must not inherit it.
-app_state() { pm2 jlist 9>&- 2>/dev/null | node "$HELPER" pm2 "$1"; }
+# One bad jlist reads as "missing", so ask again before believing it.
+app_state() {
+  local try state
+  for try in 1 2 3; do
+    state=$(pm2 jlist 9>&- 2>/dev/null | node "$HELPER" pm2 "$1")
+    [[ -z $state || ${state% *} == missing ]] || break
+    ((try == 3)) || sleep "$poll_seconds"
+  done
+  printf '%s\n' "$state"
+}
 
 # Prints ok, starting or failing. The secret goes on stdin to stay out of `ps`.
 health() {
@@ -88,6 +97,9 @@ pick_commits() {
     # an earlier deploy did not finish, so HEAD cannot be trusted as the good commit
     rollback_to=$(git rev-parse --verify --quiet "$(<"$MARKER")^{commit}") || refuse "$MARKER is unreadable"
     resumed=1
+    if [[ $target != $(git rev-parse HEAD) ]] && git merge-base --is-ancestor "$target" HEAD; then
+      refuse "${target:0:7} is older than the server, and a deploy is unfinished"
+    fi
     step "Resuming an unfinished deploy"
   elif git merge-base --is-ancestor "$target" HEAD; then
     step "Nothing to do: ${target:0:7} is already deployed"
@@ -196,6 +208,24 @@ restart_apps() {
   return $failed
 }
 
+record_restart_counts() {
+  local check state
+  for check in "${CHECKS[@]}"; do
+    state=$(app_state "${APP[$check]}")
+    counts_before_update[$check]=${state##* }
+  done
+}
+
+# True if PM2 restarted an app since record_restart_counts, so it may run the new code.
+restarted_during_update() {
+  local check state
+  for check in "${CHECKS[@]}"; do
+    state=$(app_state "${APP[$check]}")
+    ((${state##* } <= counts_before_update[$check])) || return 0
+  done
+  return 1
+}
+
 # --- checking the result -----------------------------------------------------
 
 # Fails if an app left online or restarted by itself. Reads restarts_before.
@@ -271,6 +301,7 @@ check_apps() {
 
 deploy() {
   step "Deploying ${target:0:7}"
+  record_restart_counts
   checkout "$target" || { reason="git reset failed"; return 1; }
   install_changed || { reason="package install failed"; return 1; }
   build_frontend || { reason="frontend build failed"; return 1; }
@@ -292,7 +323,7 @@ roll_back() {
     reinstall_attempted || return 1
     restore_frontend || return 1
   fi
-  if [[ -n $restarted || -n $resumed ]]; then
+  if [[ -n $restarted || -n $resumed ]] || restarted_during_update; then
     restart_apps || return 1
     check_apps || return 1
   fi
@@ -343,8 +374,11 @@ main() {
   check_server
   webhook_url=$(read_env ADMIN_LOG_WEBHOOK)
   control_secret=$(read_env BOT_CONTROL_SECRET)
+  # without it the bot check would look already failing and be skipped
+  [[ -n $control_secret ]] || refuse "BOT_CONTROL_SECRET is not set in .env"
   pick_commits "${1:-}"
-  take_baseline
+  # after an unfinished deploy the apps may already be broken by it, so every check counts
+  [[ -n $resumed ]] || take_baseline
   write_marker || refuse "cannot write $MARKER"
 
   local note=""

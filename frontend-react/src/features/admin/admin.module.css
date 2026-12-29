@@ -333,17 +333,95 @@
   font-size: 12px;
 }
 
-.gain {
-  color: var(--success);
+/* Cheaters */
+.cheaterForm,
+.addClipForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-.loss {
-  color: var(--danger);
+.cheaterFormRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  gap: 12px;
+  align-items: start;
 }
-.liveFilters {
+.clipFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.formActions {
+  justify-content: flex-end;
+}
+.cheaterList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cheaterEntry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.cheaterHead {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
   align-items: center;
+  gap: 8px;
+}
+.cheaterName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cheaterActions {
+  margin-left: auto;
+}
+.cheaterMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.cheaterNote {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cheaterClips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+}
+.cheaterClips li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cheaterClips a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.addClipToggle {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.addClipForm {
+  margin-top: 10px;
+}
+@media (max-width: 640px) {
+  .cheaterFormRow,
+  .clipFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Trolls */

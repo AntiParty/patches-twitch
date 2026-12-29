@@ -14,6 +14,8 @@ const DEFAULT_DESCRIPTION =
 interface PageMeta {
   title: string
   description: string
+  /** Public, but kept out of search: no indexing and no canonical URL. */
+  noindex?: boolean
 }
 
 const PAGES: Record<string, PageMeta> = {
@@ -21,6 +23,11 @@ const PAGES: Record<string, PageMeta> = {
   '/leaderboard': {
     title: 'THE FINALS Ranked Leaderboard — live ranks and RS | FinalsRS',
     description: 'Search the current THE FINALS ranked leaderboard by Embark ID: rank, league and ranked score.',
+  },
+  '/cheaters': {
+    title: 'Cheaters | FinalsRS',
+    description: 'Players FinalsRS admins suspect of cheating in THE FINALS, or who have been banned.',
+    noindex: true,
   },
   '/twitch-drops': {
     title: 'THE FINALS Twitch Drops — current rewards and schedule | FinalsRS',
@@ -55,8 +62,8 @@ export function resolveRouteMeta(pathname: string) {
   const page = PAGES[path]
   return {
     ...(page ?? { title: DEFAULT_TITLE, description: DEFAULT_DESCRIPTION }),
-    canonical: page ? `${SITE}${path === '/' ? '' : path}` : null,
-    noindex: !page || PRIVATE_PREFIXES.some((prefix) => path.startsWith(prefix)),
+    canonical: page && !page.noindex ? `${SITE}${path === '/' ? '' : path}` : null,
+    noindex: !page || !!page.noindex || PRIVATE_PREFIXES.some((prefix) => path.startsWith(prefix)),
   }
 }
 

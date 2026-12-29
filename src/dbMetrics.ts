@@ -2,13 +2,17 @@ import { Sequelize, DataTypes, Model, Op } from "sequelize";
 import path from "path";
 import logger from "@/util/logger"; // Logging utility
 import fs from "fs";
+import os from "os";
 
 const dataDir = path.resolve(__dirname, "../data");
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
 export const sequelizeMetrics = new Sequelize({
   dialect: "sqlite",
-  storage: path.resolve(__dirname, "../data/metrics.sqlite"),
+  // Tests get a throwaway file per run so they never touch real data.
+  storage: process.env.METRICS_DB ?? (process.env.NODE_ENV === "test"
+    ? path.join(os.tmpdir(), `patches-test-metrics-${process.pid}.sqlite`)
+    : path.resolve(__dirname, "../data/metrics.sqlite")),
   logging: false,
   pool: {
     max: 5,

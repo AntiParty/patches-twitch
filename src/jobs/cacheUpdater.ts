@@ -13,6 +13,7 @@ import { recordOperationalEvent } from '@/services/operationalEvents.service';
 import { syncConfiguredOwnerWidget } from '@/services/discordOwnerWidget.service';
 import { fetchEmbarkRanked, hashPlayers, isStaleBoard, type LeaderboardPlayer } from '@/services/embarkLeaderboard.service';
 import { recordLeaderboardHistory } from '@/services/leaderboardHistory.service';
+import { trackCheaterPresence } from '@/services/cheaterTracking.service';
 
 // ── Sources ──────────────────────────────────────────────────────────────────
 // Primary: Embark's official page (see embarkLeaderboard.service). Fallback and
@@ -255,6 +256,7 @@ async function refreshRegular(forceWrite: boolean): Promise<boolean> {
       const recorded = await recordLeaderboardHistory(currentRegularSeason, normalized);
       logger.info(`[CacheUpdater] Leaderboard history: ${recorded} changed players recorded.`);
     } catch (e) { logger.error('[CacheUpdater] recordLeaderboardHistory error:', e); }
+    try { await trackCheaterPresence(currentRegularSeason, normalized); } catch (e) { logger.error('[CacheUpdater] trackCheaterPresence error:', e); }
     try { await updateRSHistory();  } catch (e) { logger.error('[CacheUpdater] updateRSHistory error:', e); }
     try { await updatePeakRanks();  } catch (e) { logger.error('[CacheUpdater] updatePeakRanks error:', e); }
     try { await updateRankProgress(normalized, currentRegularSeason); } catch (e) { logger.error('[CacheUpdater] updateRankProgress error:', e); }

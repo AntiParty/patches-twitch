@@ -21,6 +21,7 @@ import { Predictions } from '@/features/dashboard/Predictions'
 import { Giveaways } from '@/features/dashboard/Giveaways'
 import { CustomBot } from '@/features/dashboard/CustomBot'
 import { Leaderboard } from '@/features/leaderboard/Leaderboard'
+import { Cheaters } from '@/features/cheaters/Cheaters'
 import { Subscribe } from '@/features/subscribe/Subscribe'
 import { Docs } from '@/features/docs/Docs'
 import { Developer } from '@/features/developer/Developer'
@@ -36,6 +37,7 @@ import { MessageBot as AdminMessageBot } from '@/features/admin/MessageBot'
 import { Drops as AdminDrops } from '@/features/admin/Drops'
 import { Trolls as AdminTrolls } from '@/features/admin/Trolls'
 import { Balance as AdminBalance } from '@/features/admin/Balance'
+import { Cheaters as AdminCheaters } from '@/features/admin/Cheaters'
 // Statistics pulls in Recharts (~heavy) — lazy-load so it stays out of the main bundle.
 const Statistics = lazy(() =>
   import('@/features/statistics/Statistics').then((m) => ({ default: m.Statistics })),
@@ -60,9 +62,6 @@ const AdminHealth = lazy(() =>
 )
 const AdminProbes = lazy(() =>
   import('@/features/admin/Probes').then((m) => ({ default: m.Probes })),
-)
-const AdminLivePlayers = lazy(() =>
-  import('@/features/admin/LivePlayers').then((m) => ({ default: m.LivePlayers })),
 )
 
 export default function App() {
@@ -94,6 +93,7 @@ export default function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/embark" element={<Embark />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
+          <Route path="/cheaters" element={<Cheaters />} />
           <Route path="/ttk" element={<Ttk />} />
           <Route path="/docs" element={<Docs />} />
           <Route path="/developer" element={<Developer />} />
@@ -154,10 +154,10 @@ export default function App() {
             <Route path="health" element={<AdminHealth />} />
             <Route path="channels" element={<AdminChannels />} />
             <Route path="users" element={<AdminUsers />} />
+            <Route path="cheaters" element={<AdminCheaters />} />
             <Route path="message" element={<AdminMessageBot />} />
             <Route path="drops" element={<AdminDrops />} />
             <Route path="probes" element={<AdminProbes />} />
-            <Route path="live-players" element={<AdminLivePlayers />} />
             <Route path="balance" element={<AdminBalance />} />
             <Route path="audit" element={<AdminAudit />} />
           </Route>

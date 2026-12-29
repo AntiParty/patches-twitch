@@ -3,6 +3,7 @@ import { Sequelize, DataTypes, Model } from 'sequelize';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { error } from 'console';
 import logger from "@/util/logger"; // Logging utility
 import { Op } from 'sequelize';
@@ -23,7 +24,10 @@ if (!fs.existsSync(dataDir)) {
 
 const sequelize = new Sequelize({
   dialect: 'sqlite',
-  storage: path.resolve(__dirname, '../data/accounts.sqlite'),
+  // Tests get a throwaway file per run so they never touch real data.
+  storage: process.env.ACCOUNTS_DB ?? (process.env.NODE_ENV === 'test'
+    ? path.join(os.tmpdir(), `patches-test-accounts-${process.pid}.sqlite`)
+    : path.resolve(__dirname, '../data/accounts.sqlite')),
   logging: false,
 });
 
@@ -1328,6 +1332,104 @@ TrollChannel.init(
   }
 );
 
+// Public cheater list (services/cheaters.service.ts). New tables only, so sync() creates them.
+class Cheater extends Model {
+  declare id: number;
+  declare player_key: string;       // lowercased Embark name
+  declare player_name: string;
+  declare status: 'suspected' | 'banned';
+  declare public_note: string;
+  declare admin_note: string;
+  declare on_board: boolean | null; // null = not checked yet
+  declare board_season: number | null;
+  declare last_rank: number | null;
+  declare last_seen_at: Date | null;
+  declare removed_at: Date | null;
+  declare created_by: string | null;
+  declare created_at: Date;
+  declare updated_at: Date;
+}
+
+Cheater.init(
+  {
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    player_key: { type: DataTypes.STRING, allowNull: false, unique: true },
+    player_name: { type: DataTypes.STRING, allowNull: false },
+    status: { type: DataTypes.STRING, allowNull: false, defaultValue: 'suspected' },
+    public_note: { type: DataTypes.STRING(500), allowNull: false, defaultValue: '' },
+    admin_note: { type: DataTypes.STRING(2000), allowNull: false, defaultValue: '' },
+    on_board: { type: DataTypes.BOOLEAN, allowNull: true, defaultValue: null },
+    board_season: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+    last_rank: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+    last_seen_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    removed_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    created_by: { type: DataTypes.STRING, allowNull: true },
+    created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+    updated_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  },
+  {
+    sequelize,
+    modelName: 'Cheater',
+    tableName: 'Cheaters',
+    createdAt: 'created_at',
+    updatedAt: 'updated_at',
+  }
+);
+
+class CheaterClip extends Model {
+  declare id: number;
+  declare cheater_id: number;
+  declare url: string;
+  declare title: string;
+  declare added_by: string | null;
+  declare created_at: Date;
+}
+
+CheaterClip.init(
+  {
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    cheater_id: { type: DataTypes.INTEGER, allowNull: false },
+    url: { type: DataTypes.TEXT, allowNull: false },
+    title: { type: DataTypes.STRING(120), allowNull: false },
+    added_by: { type: DataTypes.STRING, allowNull: true },
+    created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  },
+  {
+    sequelize,
+    modelName: 'CheaterClip',
+    tableName: 'CheaterClips',
+    timestamps: false,
+    indexes: [{ fields: ['cheater_id'] }],
+  }
+);
+
+class CheaterBoardEvent extends Model {
+  declare id: number;
+  declare cheater_id: number;
+  declare type: 'appeared' | 'left';
+  declare season: number;
+  declare rank: number | null; // last known rank for 'left'
+  declare at: Date;
+}
+
+CheaterBoardEvent.init(
+  {
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    cheater_id: { type: DataTypes.INTEGER, allowNull: false },
+    type: { type: DataTypes.STRING, allowNull: false },
+    season: { type: DataTypes.INTEGER, allowNull: false },
+    rank: { type: DataTypes.INTEGER, allowNull: true },
+    at: { type: DataTypes.DATE, allowNull: false },
+  },
+  {
+    sequelize,
+    modelName: 'CheaterBoardEvent',
+    tableName: 'CheaterBoardEvents',
+    timestamps: false,
+    indexes: [{ fields: ['cheater_id', 'season'] }],
+  }
+);
+
 export async function getActiveSessions() {
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
   return await StreamSession.findAll({
@@ -1339,4 +1441,4 @@ export async function getActiveSessions() {
   });
 }
 
-export { sequelize, Channel, StreamSession, PredictionPreset, PredictionAutomationConfig, PredictionAutomationRun, CustomResponse, DisabledChannelCommand, RankGoal, RankProgress, CommandUsage, Feedback, Subscription, CustomBotAccount, PeakRank, Giveaway, GiveawayEntry, TrollResponse, TrollChannel, dbReady, getCustomResponse, setCustomResponse, deleteCustomResponse };
+export { sequelize, Channel, StreamSession, PredictionPreset, PredictionAutomationConfig, PredictionAutomationRun, CustomResponse, DisabledChannelCommand, RankGoal, RankProgress, CommandUsage, Feedback, Subscription, CustomBotAccount, PeakRank, Giveaway, GiveawayEntry, TrollResponse, TrollChannel, Cheater, CheaterClip, CheaterBoardEvent, dbReady, getCustomResponse, setCustomResponse, deleteCustomResponse };

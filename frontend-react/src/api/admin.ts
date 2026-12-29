@@ -11,7 +11,6 @@ import type {
   DropsDraft,
   DropsDraftCheck,
   ProbeReport,
-  LivePlayersReport,
   TrollResponse,
   TrollsConfig,
   NewTroll,
@@ -20,6 +19,13 @@ import type {
   BalanceApproveOverrides,
   BalanceSyncResult,
 } from '@/types/admin'
+import type {
+  AdminCheater,
+  CheaterFields,
+  CheaterLookup,
+  NewCheater,
+  NewCheaterClip,
+} from '@/types/cheaters'
 
 export const adminApi = {
   getUsers: (search?: string) =>
@@ -46,8 +52,16 @@ export const adminApi = {
     api.get<BotHealth>('/admin/api/operations/health', { params: { range } }),
   getProbes: (range = '7d') =>
     api.get<ProbeReport>('/admin/api/operations/probes', { params: { range } }),
-  getLivePlayers: (window = 30, top = 500) =>
-    api.get<LivePlayersReport>('/admin/api/operations/live-players', { params: { window, top } }),
+
+  getCheaters: () => api.get<{ cheaters: AdminCheater[] }>('/admin/api/cheaters'),
+  lookupCheater: (name: string) => api.get<CheaterLookup>('/admin/api/cheaters/lookup', { params: { name } }),
+  createCheater: (cheater: NewCheater) => api.post<{ cheater: AdminCheater }>('/admin/api/cheaters', cheater),
+  updateCheater: (id: number, patch: Partial<CheaterFields>) =>
+    api.patch<{ cheater: AdminCheater }>(`/admin/api/cheaters/${id}`, patch),
+  removeCheater: (id: number) => api.del(`/admin/api/cheaters/${id}`),
+  restoreCheater: (id: number) => api.post<{ cheater: AdminCheater }>(`/admin/api/cheaters/${id}/restore`),
+  addCheaterClip: (id: number, clip: NewCheaterClip) => api.post(`/admin/api/cheaters/${id}/clips`, clip),
+  deleteCheaterClip: (id: number, clipId: number) => api.del(`/admin/api/cheaters/${id}/clips/${clipId}`),
 
   getTrolls: () => api.get<TrollsConfig>('/admin/api/trolls'),
   createTroll: (troll: NewTroll) => api.post<{ troll: TrollResponse }>('/admin/api/trolls', troll),

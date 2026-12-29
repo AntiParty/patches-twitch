@@ -51,7 +51,7 @@ export interface LeaderboardPlayer {
   leagueNumber: number;
   league: string;
   rankScore: number;
-  playerId?: string; // Embark's stable player uuid; davg25 doesn't provide it
+  playerId?: string; // the player's club uuid (shared by members), not a player id; davg25 doesn't provide it
 }
 
 /** Pulls pageProps out of the page's __NEXT_DATA__ script. Throws if the page shape changed. */

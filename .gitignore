@@ -52,6 +52,9 @@ frontend/public/drops.json
 # VPS failover scripts: secrets and seed artifacts
 scripts/backup-config.sh
 scripts/seed-output/
+
+# Per-server deploy settings
+scripts/deploy-config.sh
 .worktrees/
 /docs/superpowers
 

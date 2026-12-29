@@ -90,7 +90,9 @@ case $(cat "$file" 2>/dev/null) in
 esac
 `;
 
-describe('deploy-run.sh', () => {
+describe('deploy-run.sh', function () {
+  this.timeout(30000);
+
   let root: string;
   let app: string;
   let stub: string;
@@ -223,8 +225,7 @@ describe('deploy-run.sh', () => {
     assert.equal(fs.existsSync(marker()), false);
   }
 
-  it('deploys B: new build, both apps restarted, Discord told', function () {
-    this.timeout(30000);
+  it('deploys B: new build, both apps restarted, Discord told', () => {
     deploy();
     assert.equal(head(), B);
     assert.equal(dist(), 'B');
@@ -248,8 +249,7 @@ describe('deploy-run.sh', () => {
     ['HEAD is not on origin/main', () => git(app, 'commit', '--quiet', '--allow-empty', '-m', 'local')],
   ];
   for (const [name, arrange] of refusals) {
-    it(`refuses when ${name}`, function () {
-      this.timeout(30000);
+    it(`refuses when ${name}`, () => {
       arrange();
       const before = head();
       deploy(B, 10);
@@ -259,23 +259,20 @@ describe('deploy-run.sh', () => {
     });
   }
 
-  it('ignores untracked files', function () {
-    this.timeout(30000);
+  it('ignores untracked files', () => {
     write(app, 'notes.txt', 'mine');
     deploy();
     assert.equal(head(), B);
   });
 
-  it('deploys over an app that had already crashed', function () {
-    this.timeout(30000);
+  it('deploys over an app that had already crashed', () => {
     flag(`status-${BOT}`, 'errored');
     deploy();
     assert.equal(head(), B);
     assert.match(read(statusFile), /was already failing/);
   });
 
-  it('refuses while another deploy holds the lock', function () {
-    this.timeout(30000);
+  it('refuses while another deploy holds the lock', () => {
     fs.mkdirSync(path.join(app, 'data'), { recursive: true });
     const result = exec('bash', ['-c', 'exec 8>"$APP_ROOT/data/.deploy.lock"; flock -n 8 || exit 99; "$0" "$1" 8>&-', worker, B]);
     assert.equal(result.code, 10, result.output);
@@ -284,8 +281,7 @@ describe('deploy-run.sh', () => {
     assert.deepEqual(restarts(), []);
   });
 
-  it('refuses a commit that is not on origin/main', function () {
-    this.timeout(30000);
+  it('refuses a commit that is not on origin/main', () => {
     const stray = git(app, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'stray');
     deploy(stray, 10);
     assert.equal(head(), A);
@@ -294,8 +290,7 @@ describe('deploy-run.sh', () => {
   });
 
   for (const [name, sha] of [['older than', () => A], ['equal to', () => B]] as const) {
-    it(`does nothing for a commit ${name} HEAD`, function () {
-      this.timeout(30000);
+    it(`does nothing for a commit ${name} HEAD`, () => {
       moveAppToB();
       deploy(sha(), 0);
       assert.equal(head(), B);
@@ -305,8 +300,7 @@ describe('deploy-run.sh', () => {
   }
 
   for (const step of ['ci', 'build']) {
-    it(`rolls back without restarting when the ${step === 'ci' ? 'npm ci' : 'frontend build'} fails`, function () {
-      this.timeout(30000);
+    it(`rolls back without restarting when the ${step === 'ci' ? 'npm ci' : 'frontend build'} fails`, () => {
       flag(`fail-${step}-B`);
       deploy(B, 20);
       assert.equal(head(), A);
@@ -317,14 +311,12 @@ describe('deploy-run.sh', () => {
     });
   }
 
-  it('skips npm ci for a package whose lockfile did not change', function () {
-    this.timeout(30000);
+  it('skips npm ci for a package whose lockfile did not change', () => {
     deploy();
     assert.deepEqual(ciCalls(), ['|ci --include=dev']);
   });
 
-  it('installs dev dependencies even with NODE_ENV=production', function () {
-    this.timeout(30000);
+  it('installs dev dependencies even with NODE_ENV=production', () => {
     env.NODE_ENV = 'production';
     fs.rmSync(path.join(app, 'frontend-react/node_modules/.package-lock.json'));
     deploy();
@@ -338,24 +330,21 @@ describe('deploy-run.sh', () => {
     ['the bot stays starting', () => flag('bot-B', 'starting')],
   ];
   for (const [name, arrange] of unhealthy) {
-    it(`rolls back when ${name}`, function () {
-      this.timeout(30000);
+    it(`rolls back when ${name}`, () => {
       arrange();
       deploy(B, 20);
       assertRolledBack();
     });
   }
 
-  it('tolerates one failed health request during the watch', function () {
-    this.timeout(30000);
+  it('tolerates one failed health request during the watch', () => {
     flag('blip', '0');
     deploy();
     assert.equal(head(), B);
     assert.ok(Number(read(path.join(stub, 'blip'))) > 3, 'the failed request never happened');
   });
 
-  it('does not roll back for a check that was already failing', function () {
-    this.timeout(30000);
+  it('does not roll back for a check that was already failing', () => {
     flag('bot', 'failing');
     flag('bot-B', 'failing');
     deploy();
@@ -363,8 +352,7 @@ describe('deploy-run.sh', () => {
     assert.match(read(statusFile), /was already failing/);
   });
 
-  it('gives up after one rollback when the old commit is unhealthy too', function () {
-    this.timeout(30000);
+  it('gives up after one rollback when the old commit is unhealthy too', () => {
     flag('bot-B', 'failing');
     flag('bot-A', 'failing');
     deploy(B, 30);
@@ -384,8 +372,7 @@ describe('deploy-run.sh', () => {
       write(app, 'frontend-react/dist.previous/index.html', 'A\n');
     });
 
-    it('redoes the install, build and restart', function () {
-      this.timeout(30000);
+    it('redoes the install, build and restart', () => {
       deploy();
       assert.equal(head(), B);
       assert.equal(ciCalls().length, 2);
@@ -394,15 +381,13 @@ describe('deploy-run.sh', () => {
       assert.equal(fs.existsSync(marker()), false);
     });
 
-    it('rolls back to the commit and frontend from before it', function () {
-      this.timeout(30000);
+    it('rolls back to the commit and frontend from before it', () => {
       flag('bot-B', 'failing');
       deploy(B, 20);
       assertRolledBack();
     });
 
-    it('restarts the old commit even if the retry fails before its restart', function () {
-      this.timeout(30000);
+    it('restarts the old commit even if the retry fails before its restart', () => {
       flag('fail-build-B');
       deploy(B, 20);
       assert.equal(head(), A);
@@ -411,16 +396,14 @@ describe('deploy-run.sh', () => {
     });
   });
 
-  it('keeps the lock free of processes PM2 leaves behind', function () {
-    this.timeout(30000);
+  it('keeps the lock free of processes PM2 leaves behind', () => {
     flag('linger');
     deploy();
     // exit 0 "nothing to do" is only reachable after taking the lock
     deploy();
   });
 
-  it('keeps the same exit code when Discord is unreachable', function () {
-    this.timeout(30000);
+  it('keeps the same exit code when Discord is unreachable', () => {
     flag('fail-discord');
     flag('fail-ci-B');
     deploy(B, 20);
@@ -428,8 +411,7 @@ describe('deploy-run.sh', () => {
     deploy(B, 0);
   });
 
-  it('never prints secrets, health bodies or the PM2 list', function () {
-    this.timeout(30000);
+  it('never prints secrets, health bodies or the PM2 list', () => {
     flag('fail-discord');
     flag('blip', '0');
     flag('bot-B', 'failing');

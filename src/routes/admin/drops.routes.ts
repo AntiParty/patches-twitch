@@ -50,19 +50,11 @@ router.post('/api/drops', requireStaffAPI, async (req: any, res: any) => {
     try {
         const config = normalizeDropsConfig(req.body);
         await fs.writeFile(dropsPath, JSON.stringify(config, null, 2), 'utf8');
-        // Saving a form loaded from the patch notes draft closes that draft.
-        const draftId = typeof req.body?.draftId === 'string' ? req.body.draftId : '';
-        const appliedDraft = draftId
-            ? await dropsImporter.markApplied(draftId).catch((error) => {
-                logger.warn('[Drops] Saved, but could not close the patch notes draft:', error);
-                return false;
-            })
-            : false;
         await logAdminAction(
             req.session?.username || req.session?.twitchUsername || 'unknown',
             req.session?.role || 'Staff',
             'DROPS_UPDATED',
-            { target: appliedDraft ? `drops (from patch notes ${draftId})` : 'drops', outcome: 'success' },
+            { target: 'drops', outcome: 'success' },
         );
         res.json({ success: true, config });
     } catch (error) {
@@ -77,41 +69,22 @@ router.post('/api/drops', requireStaffAPI, async (req: any, res: any) => {
     }
 });
 
-router.get('/api/drops/draft', requireStaffAPI, async (_req: any, res: any) => {
-    try {
-        res.json({ draft: await dropsImporter.getDraft() });
-    } catch (error) {
-        logger.error('[Drops] Failed to read the patch notes draft:', error);
-        res.status(500).json({ error: 'Failed to read the drops draft' });
-    }
-});
-
-router.post('/api/drops/draft/check', requireStaffAPI, async (_req: any, res: any) => {
+// Checks the patch notes now instead of waiting for the watcher. New drops go live straight away.
+router.post('/api/drops/check', requireStaffAPI, async (req: any, res: any) => {
     try {
         const result = await dropsImporter.check();
-        res.json({ result, draft: await dropsImporter.getDraft() });
+        if (result.status === 'published') {
+            await logAdminAction(
+                req.session?.username || req.session?.twitchUsername || 'unknown',
+                req.session?.role || 'Staff',
+                'DROPS_IMPORTED',
+                { target: result.title, outcome: 'success' },
+            );
+        }
+        res.json({ result });
     } catch (error) {
         logger.error('[Drops] Patch notes drops check failed:', error);
         res.status(502).json({ error: 'Could not check the patch notes for drops. Try again shortly.' });
-    }
-});
-
-router.post('/api/drops/draft/dismiss', requireStaffAPI, async (req: any, res: any) => {
-    const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    if (!id) return res.status(400).json({ error: 'A draft id is required' });
-    try {
-        const dismissed = await dropsImporter.dismiss(id);
-        if (!dismissed) return res.status(404).json({ error: 'That draft is no longer pending' });
-        await logAdminAction(
-            req.session?.username || req.session?.twitchUsername || 'unknown',
-            req.session?.role || 'Staff',
-            'DROPS_DRAFT_DISMISSED',
-            { target: id, outcome: 'success' },
-        );
-        res.json({ success: true });
-    } catch (error) {
-        logger.error('[Drops] Failed to dismiss the patch notes draft:', error);
-        res.status(500).json({ error: 'Failed to dismiss the drops draft' });
     }
 });
 

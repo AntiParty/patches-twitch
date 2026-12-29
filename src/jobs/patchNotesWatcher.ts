@@ -1,8 +1,8 @@
 // patchNotesWatcher.ts
 // Watches Embark's weekly patch notes (Thursdays ~10:00 UTC) and keeps the weapon
 // stats in sync with thefinals.wiki. Balance changes come from Steam and land in
-// /admin/balance; Twitch Drops campaigns come from the reachthefinals.com feed and
-// land in /admin/drops. Nothing is applied automatically.
+// /admin/balance for review; Twitch Drops campaigns come from the
+// reachthefinals.com feed and are published straight to the drops page.
 import logger from '@/util/logger';
 import { getMeta, pollPatchNotesNow, syncWikiNow } from '@/services/balanceReview.service';
 import { dropsImporter } from '@/services/dropsImport.service';
@@ -78,7 +78,7 @@ function startDropsSchedule(): () => void {
     try {
       const result = await dropsImporter.check();
       if (result.latestPostAt) state.latestPostDay = result.latestPostAt.slice(0, 10);
-      if (result.status === 'created') logger.info(`[drops] New Twitch Drops draft from ${result.title}`);
+      if (result.status === 'published') logger.info(`[drops] Published new Twitch Drops from ${result.title}`);
     } catch (err) {
       logger.error('[drops] Patch notes drops check failed:', err);
     } finally {

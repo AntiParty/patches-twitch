@@ -61,16 +61,6 @@ const ENV_REQUIREMENTS: EnvRequirement[] = [
     message: 'Shared secret used to authenticate web-server calls to the local bot control API'
   },
 
-  // Deployment
-  {
-    name: 'DEPLOY_SECRET',
-    required: false,
-    production: true,
-    minLength: 32,
-    validate: (v) => !WEAK_SECRETS.includes(v.toLowerCase()),
-    message: 'Secret for triggering deployments'
-  },
-
   // Stripe (required for payment processing)
   { name: 'STRIPE_SECRET_KEY', required: false, production: true, message: 'Stripe API secret key for payment processing' },
   { name: 'STRIPE_PUBLISHABLE_KEY', required: false, production: true, message: 'Stripe publishable key for frontend' },

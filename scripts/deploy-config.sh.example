@@ -1,7 +1,7 @@
 # Settings for scripts/deploy-run.sh on one server.
 # Copy to scripts/deploy-config.sh (ignored by git) and adjust. No secrets here.
 
-# Where node, npm and pm2 live, if a non-interactive SSH session cannot find them.
+# Where node, npm and pm2 live, if they are not on PATH already.
 export PATH="$HOME/.local/bin:$PATH"
 
 # PM2's home folder, the one holding the running finalsrr apps.

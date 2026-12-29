@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Deploys one commit: ./deploy.sh <sha>, or as the forced command of the deploy
-# SSH key, with the SHA as the SSH command. That input is untrusted: never print
-# it, and use it only once it has matched a full commit hash.
+# Deploys one commit: ./deploy.sh <sha>. See docs/deploy.md.
 # The worker runs detached, so a dropped connection cannot stop it halfway. Its
-# output goes to logs/deploy/; only its status lines are printed here, because
-# the Actions log is public.
+# output goes to logs/deploy/; only its status lines are printed here.
 # Exit: the worker's own code (0, 10, 20 or 30), or 10 if it was not started.
 set -uo pipefail
 
@@ -27,7 +24,7 @@ prune() {
 }
 
 main() {
-  local sha=${SSH_ORIGINAL_COMMAND-${1-}}
+  local sha=${1-}
   is_sha "$sha" || refuse "expected a full commit SHA"
 
   local root logs name work pid

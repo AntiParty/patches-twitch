@@ -3,7 +3,7 @@
 # Usage: APP_ROOT=<dir> DEPLOY_STATUS_FILE=<file> deploy-run.sh <sha>
 # Exit: 0 deployed or nothing to do, 10 refused, 20 rolled back, 30 rollback failed.
 #
-# The repo and its Actions logs are public: never print .env values, health
+# Logs get shared when something breaks: never print .env values, health
 # bodies or `pm2 jlist` output. No `set -e`; failures are returned explicitly.
 set -uo pipefail
 

@@ -562,7 +562,7 @@ describe('deploy-run.sh', function () {
 
     const rejected: [string, string | undefined][] = [
       ['no SHA', undefined],
-      ['an empty command', ''],
+      ['an empty argument', ''],
       ['a branch name', 'main'],
       ['39 characters', sha.slice(1)],
       ['41 characters', `${sha}a`],
@@ -571,16 +571,13 @@ describe('deploy-run.sh', function () {
       ['a SHA followed by a new line', `${sha}\nid`],
     ];
     for (const [name, value] of rejected) {
-      for (const via of ['argument', 'SSH command']) {
-        it(`rejects ${name} as ${via === 'argument' ? 'an' : 'the'} ${via}`, () => {
-          if (via === 'SSH command' && value !== undefined) env.SSH_ORIGINAL_COMMAND = value;
-          const result = exec(script, via === 'argument' && value !== undefined ? [value] : []);
-          assert.equal(result.code, 10, result.output);
-          // the fixed message only, so nothing of the input is echoed
-          assert.equal(result.output, 'Refused: expected a full commit SHA\n');
-          assert.equal(workerArgs(), '');
-        });
-      }
+      it(`rejects ${name}`, () => {
+        const result = exec(script, value === undefined ? [] : [value]);
+        assert.equal(result.code, 10, result.output);
+        // the fixed message only, so nothing of the input is echoed
+        assert.equal(result.output, 'Refused: expected a full commit SHA\n');
+        assert.equal(workerArgs(), '');
+      });
     }
 
     it('gives the worker the SHA from the argument and the app folder', () => {
@@ -588,20 +585,6 @@ describe('deploy-run.sh', function () {
       assert.equal(result.code, 0, result.output);
       assert.equal(workerArgs(), `[${sha}]`);
       assert.equal(read(path.join(stub, 'worker.root')).trim(), fs.realpathSync(app));
-    });
-
-    it('prefers the SHA in SSH_ORIGINAL_COMMAND to the argument', () => {
-      env.SSH_ORIGINAL_COMMAND = sha;
-      const result = exec(script, ['b'.repeat(40)]);
-      assert.equal(result.code, 0, result.output);
-      assert.equal(workerArgs(), `[${sha}]`);
-    });
-
-    it('rejects an empty SSH_ORIGINAL_COMMAND even with a valid argument', () => {
-      env.SSH_ORIGINAL_COMMAND = '';
-      const result = exec(script, [sha]);
-      assert.equal(result.code, 10, result.output);
-      assert.equal(workerArgs(), '');
     });
 
     for (const code of [0, 10, 20, 30]) {

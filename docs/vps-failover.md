@@ -30,17 +30,12 @@ hosting from the homelab to a VPS, and back. Design spec:
    ```
    The cron is a no-op unless `data/.STANDBY` exists, so it's safe to leave year-round.
 
-## Automatic deploys during a swap
+## Deploys during a swap
 
-Deploys go to one server, set by the `DEPLOY_*` secrets in GitHub's `production`
-environment (see [Automatic deploys](deploy.md)). Turn them off before a swap and
-on again only after the settings point at the new server. The new server needs
-the setup in that guide first.
+Do not start a swap while a [deploy](deploy.md) is running. After it, deploy on
+the new server. The standby server refuses deploys.
 
 ## Swap homelab → VPS (start of month)
-
-Before starting, set the repository variable `DEPLOY_ENABLED` to `false` and check
-that no Deploy run is in progress.
 
 1. On the **homelab**, snapshot current data:
    ```bash
@@ -66,8 +61,6 @@ that no Deploy run is in progress.
    ```
    This stops PM2 permanently (`pm2 save`) and creates `data/.STANDBY`.
    The nightly cron will start pulling backups at 04:00 UTC the next morning.
-6. In GitHub, update `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER` and
-   `DEPLOY_KNOWN_HOSTS` to the VPS, then set `DEPLOY_ENABLED` back to `true`.
 
 ## Verify nightly backups are working
 
@@ -85,9 +78,6 @@ sqlite3 ~/backups/finalsrr/<ts>/accounts.sqlite ".schema" | head
 ```
 
 ## Swap VPS → homelab (end of month)
-
-Before starting, set the repository variable `DEPLOY_ENABLED` to `false` and check
-that no Deploy run is in progress.
 
 1. Point DNS for `finalsrs.com` back at the homelab. Wait for propagation.
 2. On the **VPS**: `pm2 stop all` (so it can't write to its DB after the swap).
@@ -109,8 +99,6 @@ that no Deploy run is in progress.
    ```bash
    rm /home/antiparty/Desktop/FinalsRR/data/*.preswap-*
    ```
-6. In GitHub, update `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER` and
-   `DEPLOY_KNOWN_HOSTS` to the homelab, then set `DEPLOY_ENABLED` back to `true`.
 
 ## Break glass: VPS dies mid-month
 
@@ -127,8 +115,7 @@ rm data/.STANDBY
 pm2 start finalsrr-server finalsrr-bot && pm2 save
 ```
 
-Repoint DNS back to the homelab as part of the permanent fail-back, and point the
-`DEPLOY_*` settings at the homelab before turning `DEPLOY_ENABLED` back on.
+Repoint DNS back to the homelab as part of the permanent fail-back.
 
 ## Troubleshooting
 

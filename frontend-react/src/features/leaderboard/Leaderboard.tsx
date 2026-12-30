@@ -12,6 +12,7 @@ import { ErrorState } from '@/components/feedback/ErrorState'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { leaderboardApi, LEAGUE_FILTERS } from '@/api/leaderboard'
 import type { LeaderboardEntry } from '@/types/leaderboard'
+import { LinkedAccounts } from './LinkedAccounts'
 import { NextCheck } from './NextCheck'
 import styles from './Leaderboard.module.css'
 
@@ -210,7 +211,7 @@ export function Leaderboard() {
                   <th onClick={() => setSort('league')}>League<span className={styles.sortIcon}>{sortIcon('league')}</span></th>
                   <th onClick={() => setSort('rankScore')}>Rank Score<span className={styles.sortIcon}>{sortIcon('rankScore')}</span></th>
                   <th>Club</th>
-                  <th>Platforms</th>
+                  <th className={styles.accountsCol}>Linked accounts</th>
                 </tr>
               </thead>
               <tbody>
@@ -270,6 +271,10 @@ function Row({ p }: { p: LeaderboardEntry }) {
       <td>
         {namePart}
         {tagPart && <span className={styles.playerTag}>#{tagPart}</span>}
+        {/* Phones: shown here instead of the last column, which would be scrolled out of view. */}
+        <div className={styles.accountsInline}>
+          <LinkedAccounts player={p} />
+        </div>
       </td>
       <td>
         <span className={styles.leagueBadge} style={badgeColor ? { background: badgeColor } : undefined}>
@@ -278,12 +283,8 @@ function Row({ p }: { p: LeaderboardEntry }) {
       </td>
       <td className={styles.score}>{fmt(p.rankScore ?? 0)} RS</td>
       <td>{p.clubTag && <span className={styles.clubTag}>{p.clubTag}</span>}</td>
-      <td>
-        <div className={styles.platforms}>
-          {p.steamName && <img className={styles.platformIcon} src="https://cdn.simpleicons.org/steam/a1a1aa" alt="Steam" title={p.steamName} />}
-          {p.psnName && <img className={styles.platformIcon} src="https://cdn.simpleicons.org/playstation/a1a1aa" alt="PlayStation" title={p.psnName} />}
-          {p.xboxName && <img className={styles.platformIcon} src="/assets/icons/xbox.svg" alt="Xbox" title={p.xboxName} />}
-        </div>
+      <td className={styles.accountsCol}>
+        <LinkedAccounts player={p} />
       </td>
     </tr>
   )

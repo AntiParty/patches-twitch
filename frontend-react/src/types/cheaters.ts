@@ -13,6 +13,8 @@ export interface PublicCheater {
   name: string
   status: CheaterStatus
   note: string
+  /** Added by an admin, not verified with Steam. */
+  steamUrl: string | null
   board: {
     state: 'on' | 'off' | 'unknown'
     /** Last known rank when `state` is 'off'. */
@@ -57,6 +59,8 @@ export interface CheaterFields {
   status: CheaterStatus
   note: string
   adminNote: string
+  /** Empty string for no link. */
+  steamUrl: string
 }
 
 export type NewCheaterClip = Pick<CheaterClip, 'url' | 'title'>

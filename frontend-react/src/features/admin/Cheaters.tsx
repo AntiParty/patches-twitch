@@ -34,7 +34,7 @@ import styles from './admin.module.css'
 const CHEATERS_KEY = ['admin', 'cheaters'] as const
 const NAME_PATTERN = /^[^\s#]{1,32}#\d{4}$/
 const LOOKUP_DELAY_MS = 400
-const EMPTY_FORM: CheaterFields = { name: '', status: 'suspected', note: '', adminNote: '' }
+const EMPTY_FORM: CheaterFields = { name: '', status: 'suspected', note: '', adminNote: '', steamUrl: '' }
 const EMPTY_CLIP: NewCheaterClip = { url: '', title: '' }
 const STATUS_OPTIONS = [
   { value: 'suspected', label: STATUS_LABEL.suspected },
@@ -120,7 +120,7 @@ function CheaterForm({ editing, onDone }: { editing: AdminCheater | null; onDone
   // The values as they were when editing started; refetches don't move this.
   const [initial] = useState<CheaterFields>(() =>
     editing
-      ? { name: editing.name, status: editing.status, note: editing.note, adminNote: editing.adminNote }
+      ? { name: editing.name, status: editing.status, note: editing.note, adminNote: editing.adminNote, steamUrl: editing.steamUrl ?? '' }
       : EMPTY_FORM,
   )
   const [form, setForm] = useState<CheaterFields>(initial)
@@ -146,9 +146,15 @@ function CheaterForm({ editing, onDone }: { editing: AdminCheater | null; onDone
     onError,
   })
 
+  // The server drops the link when the entry becomes another player.
+  const clearsSteam =
+    initial.steamUrl !== '' &&
+    form.steamUrl.trim() === initial.steamUrl &&
+    form.name.trim().toLowerCase() !== initial.name.toLowerCase()
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const fields = { ...form, name: form.name.trim() }
+    const fields = { ...form, name: form.name.trim(), steamUrl: form.steamUrl.trim() }
     if (!fields.name) return toast.warning('Enter a name first.')
 
     if (editing) {
@@ -204,6 +210,23 @@ function CheaterForm({ editing, onDone }: { editing: AdminCheater | null; onDone
             onChange={(e) => setForm({ ...form, adminNote: e.target.value })}
             rows={2}
             maxLength={2000}
+          />
+        </Field>
+        <Field
+          label="Steam profile (optional)"
+          htmlFor={`${id}-steam`}
+          hint={
+            clearsSteam
+              ? 'Saving the new name removes this link. Add it again afterwards if it is still right.'
+              : 'Everyone can open this. Names are not unique, so check it is the right person. Needs the steamcommunity.com/profiles/ link; for an /id/ link, add ?xml=1 to it and use the steamID64 shown.'
+          }
+        >
+          <Input
+            id={`${id}-steam`}
+            type="url"
+            value={form.steamUrl}
+            onChange={(e) => setForm({ ...form, steamUrl: e.target.value })}
+            placeholder="https://steamcommunity.com/profiles/7656119…"
           />
         </Field>
         {!editing && <ClipFields clip={clip} onChange={setClip} label="First clip (optional)" />}
@@ -369,6 +392,9 @@ function Entry({ cheater, now, onEdit }: { cheater: AdminCheater; now: Date; onE
         <span>{boardText(cheater, now)}</span>
         <span>{activityText(cheater, now)}</span>
         <span>{clipCountText(cheater.clips.length)}</span>
+        {cheater.steamUrl && (
+          <a href={cheater.steamUrl} target="_blank" rel="noopener noreferrer nofollow">Steam profile</a>
+        )}
         {cheater.createdBy && <span>Added by {cheater.createdBy}</span>}
       </div>
 

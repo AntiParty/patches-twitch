@@ -105,6 +105,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.steam {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+}
 .heading {
   margin: 0 0 6px;
   font-size: 12px;

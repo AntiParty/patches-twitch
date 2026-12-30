@@ -21,6 +21,7 @@ import type { LeaderboardPlayer } from '@/services/embarkLeaderboard.service';
 const SEASON = 12;
 const ADMIN = 'cheater-test-admin';
 const STAFF = 'cheater-test-staff';
+const STEAM_URL = 'https://steamcommunity.com/profiles/76561198000000001';
 const CLIP = { url: 'https://clips.twitch.tv/FunnyClipSlug', title: 'Wall tracking' };
 
 function player(name: string, rank: number, rankScore = 48000): LeaderboardPlayer {
@@ -311,6 +312,41 @@ describe('cheater list API', function () {
     assert.deepEqual([cheater.name, cheater.note, cheater.clips.length, cheater.lastSeenAt], ['Missing#9999', 'note', 1, null]);
     assert.deepEqual(cheater.board, { state: 'off', rank: null, league: null, rankScore: null, leftAt: null });
     assert.equal(await CheaterBoardEvent.count(), 0);
+  });
+
+  it('publishes an admin-added Steam link and removes it when cleared', async () => {
+    const { id, steamUrl } = await add({ name: 'Foo#1234', steamUrl: ` ${STEAM_URL}/games?tab=all ` });
+    assert.equal(steamUrl, STEAM_URL); // only the ID is kept
+    assert.equal((await publicList())[0].steamUrl, STEAM_URL);
+
+    await admin.send('PATCH', `/admin/api/cheaters/${id}`, { note: 'unrelated edit' });
+    assert.equal((await publicList())[0].steamUrl, STEAM_URL);
+
+    assert.equal((await admin.send('PATCH', `/admin/api/cheaters/${id}`, { steamUrl: '' })).status, 200);
+    assert.equal((await publicList())[0].steamUrl, null);
+  });
+
+  it('accepts only permanent Steam profile links', async () => {
+    const { id } = await add({ name: 'Foo#1234', steamUrl: STEAM_URL });
+    for (const steamUrl of [
+      'https://steamcommunity.com/id/someone', 'https://steamcommunity.com/profiles/123',
+      `${STEAM_URL}9`, 'https://steamcommunity.com/groups/76561198000000001',
+      STEAM_URL.replace('https', 'http'), STEAM_URL.replace('.com', '.com.evil.example'),
+      STEAM_URL.replace('steamcommunity.com', 'steamcommunity.com@evil.example'),
+      `https://evil.example/?u=${STEAM_URL}`, 'javascript:alert(1)', 'lamp', 42, {},
+    ]) {
+      const res = await admin.send('PATCH', `/admin/api/cheaters/${id}`, { steamUrl });
+      assert.equal(res.status, 400, `${JSON.stringify(steamUrl)}: ${res.text}`);
+    }
+    assert.equal((await publicList())[0].steamUrl, STEAM_URL);
+  });
+
+  it('drops the Steam link on a rename to another player unless a new one is sent', async () => {
+    const { id } = await add({ name: 'Foo#1234', steamUrl: STEAM_URL });
+    const rename = async (body: unknown) => (await admin.send('PATCH', `/admin/api/cheaters/${id}`, body)).body.cheater.steamUrl;
+    assert.equal(await rename({ name: 'FOO#1234' }), STEAM_URL);
+    assert.equal(await rename({ name: 'Missing#9999' }), null);
+    assert.equal(await rename({ name: 'Third#0003', steamUrl: STEAM_URL }), STEAM_URL);
   });
 
   it('deletes only a clip that belongs to the entry', async () => {

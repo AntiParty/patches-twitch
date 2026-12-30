@@ -69,6 +69,17 @@ function parseClipUrl(value: unknown): string {
   return url.href;
 }
 
+// Only the numeric link: a custom /id/ name can be changed and then claimed by someone else.
+function parseSteamId(value: unknown): string | null {
+  const raw = typeof value === 'string' ? value.trim() : value;
+  if (raw === '' || raw === null) return null;
+  const match = typeof raw === 'string'
+    ? /^https:\/\/(?:www\.)?steamcommunity\.com\/profiles\/(7656119\d{10})(?:[/?#]\S*)?$/i.exec(raw)
+    : null;
+  if (!match) invalid('Use the permanent Steam link: https://steamcommunity.com/profiles/ and a 17-digit ID');
+  return match[1];
+}
+
 function parseClip(value: any): { url: string; title: string } {
   const url = parseClipUrl(value?.url);
   const title = parseText(value?.title, MAX_CLIP_TITLE, 'Clip title');
@@ -78,7 +89,7 @@ function parseClip(value: any): { url: string; title: string } {
 
 // Only the fields present in the body, so an edit leaves the rest alone.
 function parseFields(body: any) {
-  const fields: Partial<{ player_name: string; player_key: string; status: string; public_note: string; admin_note: string }> = {};
+  const fields: Partial<{ player_name: string; player_key: string; status: string; public_note: string; admin_note: string; steam_id: string | null }> = {};
   if (body?.name !== undefined) {
     fields.player_name = parseName(body.name);
     fields.player_key = fields.player_name.toLowerCase();
@@ -86,6 +97,7 @@ function parseFields(body: any) {
   if (body?.status !== undefined) fields.status = parseStatus(body.status);
   if (body?.note !== undefined) fields.public_note = parseText(body.note, MAX_NOTE, 'Public note');
   if (body?.adminNote !== undefined) fields.admin_note = parseText(body.adminNote, MAX_ADMIN_NOTE, 'Private note');
+  if (body?.steamUrl !== undefined) fields.steam_id = parseSteamId(body.steamUrl);
   return fields;
 }
 
@@ -147,6 +159,7 @@ function serializePublic(c: Cheater, context: Context) {
     name: c.player_name,
     status: c.status,
     note: c.public_note,
+    steamUrl: c.steam_id ? `https://steamcommunity.com/profiles/${c.steam_id}` : null,
     board: boardView(c, context.board, context.leftById.get(c.id)),
     activity: {
       playing: lastActive !== null && context.now - lastActive.getTime() <= PLAYING_WINDOW_MS,
@@ -308,6 +321,8 @@ export async function updateCheater(id: number, body: any) {
       if (renamed) {
         await CheaterBoardEvent.destroy({ where: { cheater_id: id }, transaction });
         Object.assign(fields, { on_board: null, board_season: null, last_rank: null, last_seen_at: null });
+        // The old link belongs to the old player.
+        if (fields.steam_id === undefined) fields.steam_id = null;
       }
       await cheater.update(fields, { transaction });
     });

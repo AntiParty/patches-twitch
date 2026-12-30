@@ -10,6 +10,7 @@ import { Op } from 'sequelize';
 import { migratePredictionPresets } from './scripts/migrate_prediction_presets';
 import { migratePredictionAutomation } from './scripts/migrate_prediction_automation';
 import { migrateGiveaways } from './scripts/migrate_giveaways';
+import { migrateCheaters } from './scripts/migrate_cheaters';
 import { migrateDisabledChannelCommands } from './scripts/migrate_disabled_channel_commands';
 
 dotenv.config();
@@ -887,6 +888,7 @@ async function runMigrations() {
     await migratePredictionPresets(queryInterface);
     await migratePredictionAutomation(queryInterface);
     await migrateGiveaways(queryInterface);
+    await migrateCheaters(queryInterface);
     await migrateDisabledChannelCommands(queryInterface);
   } catch (err) {
     logger.error('[Migration] Migration error:', err);
@@ -1332,7 +1334,7 @@ TrollChannel.init(
   }
 );
 
-// Public cheater list (services/cheaters.service.ts). New tables only, so sync() creates them.
+// Public cheater list (services/cheaters.service.ts). Columns added later need scripts/migrate_cheaters.ts.
 class Cheater extends Model {
   declare id: number;
   declare player_key: string;       // lowercased Embark name
@@ -1340,6 +1342,7 @@ class Cheater extends Model {
   declare status: 'suspected' | 'banned';
   declare public_note: string;
   declare admin_note: string;
+  declare steam_id: string | null;  // SteamID64, entered by an admin
   declare on_board: boolean | null; // null = not checked yet
   declare board_season: number | null;
   declare last_rank: number | null;
@@ -1358,6 +1361,7 @@ Cheater.init(
     status: { type: DataTypes.STRING, allowNull: false, defaultValue: 'suspected' },
     public_note: { type: DataTypes.STRING(500), allowNull: false, defaultValue: '' },
     admin_note: { type: DataTypes.STRING(2000), allowNull: false, defaultValue: '' },
+    steam_id: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
     on_board: { type: DataTypes.BOOLEAN, allowNull: true, defaultValue: null },
     board_season: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     last_rank: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },

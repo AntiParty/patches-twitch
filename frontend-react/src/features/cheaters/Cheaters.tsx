@@ -119,6 +119,15 @@ function Details({ id, cheater }: { id: string; cheater: PublicCheater }) {
     <div id={id} className={styles.details}>
       {cheater.note && <p className={styles.note}>{cheater.note}</p>}
 
+      {cheater.steamUrl && (
+        <p className={styles.steam}>
+          <a href={cheater.steamUrl} target="_blank" rel="noopener noreferrer nofollow">
+            <i className="fab fa-steam" aria-hidden="true" /> Steam profile
+          </a>
+          <span className={styles.quiet}>Added by our admins</span>
+        </p>
+      )}
+
       <section>
         <h3 className={styles.heading}>Clips</h3>
         {cheater.clips.length === 0 ? (

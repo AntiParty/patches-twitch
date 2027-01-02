@@ -3,6 +3,11 @@ import { Channel, StreamSession, getCustomResponse } from "../db";
 import { searchPlayer } from "../util/leaderboardSearch";
 import * as leaderboardCache from "../util/leaderboardCache";
 import { getTransitionSuffix } from "../util/leaderboardCache";
+import { finalsId, type FinalsIdSession } from "../services/finalsId.service";
+import { getLiveStreamsForUsers } from "../util/twitchUtils";
+
+const STREAM_START_TTL_MS = 5 * 60_000;
+const streamStarts = new Map<string, { startedAt: Date; fetchedAt: number }>();
 
 export interface CommandContext {
   say: (message: string, replyToId?: string) => Promise<void>;
@@ -30,16 +35,73 @@ export async function getLatestWorldTourData() {
 async function maybeSendCustomResponse(
   command: string,
   ctx: CommandContext,
-  vars: Record<string, any>
+  vars: Record<string, any>,
+  suffix: string
 ) {
   const normalizedChannel = ctx.channel.replace("#", "");
   const resp = await getCustomResponse(normalizedChannel, command);
   if (resp) {
     const message = resp.replace(/\{(\w+)\}/g, (_, v) => vars[v] ?? "");
-    await ctx.say(message);
+    // Twitch rejects messages over 500 characters, so make room for the credit.
+    await ctx.say(suffix ? message.slice(0, 500 - suffix.length) + suffix : message);
     return true;
   }
   return false;
+}
+
+async function sendRecord(
+  ctx: CommandContext,
+  username: string,
+  { startRS, currentRS }: FinalsIdSession,
+  viaFinalsId: boolean
+) {
+  const diff = currentRS - startRS;
+  const sign = diff > 0 ? "+" : diff < 0 ? "-" : "+/-";
+  const signed = (diff >= 0 ? "+" : "") + diff.toLocaleString();
+  const credit = viaFinalsId ? " · via finals.id" : "";
+
+  const vars = {
+    username,
+    sessionRS: signed,
+    gain: signed,
+    currentRS: currentRS.toLocaleString(),
+    score: currentRS.toLocaleString(),
+    startRS: startRS.toLocaleString(),
+  };
+  if (await maybeSendCustomResponse("record", ctx, vars, credit)) return;
+
+  const response = `@${username}, session RS: ${sign}${Math.abs(diff).toLocaleString()} (${currentRS.toLocaleString()} RS)`;
+  // The season transition notice is about Embark data only.
+  await ctx.say(response + (viaFinalsId ? credit : await getTransitionSuffix()), ctx.tags?.["id"]);
+}
+
+/** When the channel's current stream began, or null if Twitch can't say. */
+async function getStreamStart(channel: string): Promise<Date | null> {
+  const login = channel.toLowerCase();
+  const cached = streamStarts.get(login);
+  if (cached && Date.now() - cached.fetchedAt < STREAM_START_TTL_MS) return cached.startedAt;
+
+  try {
+    const [stream] = await getLiveStreamsForUsers([login]);
+    const startedAt = new Date(stream?.startedAt ?? "");
+    if (Number.isNaN(startedAt.getTime())) return null;
+    streamStarts.set(login, { startedAt, fetchedAt: Date.now() });
+    return startedAt;
+  } catch (error) {
+    logger.warn("[record] Could not get the stream start time:", error);
+    return null;
+  }
+}
+
+/**
+ * Finals.ID session for a live streamer the leaderboard can't cover. Never
+ * stored: a StreamSession would feed this data into predictions.
+ */
+async function getUnlistedSession(playerId: string, channel: string): Promise<FinalsIdSession | null> {
+  // Asked first so that Twitch is only called for Finals.ID users.
+  if ((await finalsId.getCurrentRS(playerId)) === null) return null;
+  const startedAt = await getStreamStart(channel);
+  return startedAt && finalsId.getSession(playerId, startedAt);
 }
 
 export const execute = async (
@@ -80,27 +142,18 @@ export const execute = async (
 
     if (!session && channelInstance.is_live) {
       cachedData = await getLatestLeaderboardData();
-      if (!cachedData) {
-        await ctx.say(
-          `@${username}, leaderboard data is temporarily unavailable.`,
-          ctx.tags?.["id"]
-        );
-        return;
-      }
-
       player = searchPlayer(cachedData, playerId);
-      if (!player) {
-        await ctx.say(
-          `@${username}, the stream is live, but the linked THE FINALS account is not currently found on the ranked leaderboard.`,
-          ctx.tags?.["id"]
-        );
-        return;
-      }
-      if (!Number.isFinite(player.rankScore)) {
-        await ctx.say(
-          `@${username}, ranked score data is temporarily unavailable.`,
-          ctx.tags?.["id"]
-        );
+      const problem = !cachedData
+        ? "leaderboard data is temporarily unavailable."
+        : !player
+          ? "the stream is live, but the linked THE FINALS account is not currently found on the ranked leaderboard."
+          : !Number.isFinite(player.rankScore)
+            ? "ranked score data is temporarily unavailable."
+            : null;
+      if (problem) {
+        const unlisted = await getUnlistedSession(playerId, sanitizedChannel);
+        if (unlisted) await sendRecord(ctx, username, unlisted, true);
+        else await ctx.say(`@${username}, ${problem}`, ctx.tags?.["id"]);
         return;
       }
 
@@ -129,6 +182,12 @@ export const execute = async (
       return;
     }
 
+    const fromFinalsId = await finalsId.getSession(playerId, new Date(session.started_at));
+    if (fromFinalsId) {
+      await sendRecord(ctx, username, fromFinalsId, true);
+      return;
+    }
+
     cachedData ??= await getLatestLeaderboardData();
     if (!cachedData) {
       await ctx.say(
@@ -149,26 +208,12 @@ export const execute = async (
       return;
     }
 
-    const currentScore = player.rankScore ?? 0;
-    const diff = currentScore - session.start_score;
-    const sign = diff > 0 ? "+" : diff < 0 ? "-" : "+/-";
-    const absDiff = Math.abs(diff);
-
-    let response = `@${username}, session RS: ${sign}${absDiff.toLocaleString()} (${currentScore.toLocaleString()} RS)`;
-
-    const vars = {
+    await sendRecord(
+      ctx,
       username,
-      sessionRS: (diff >= 0 ? "+" : "") + diff.toLocaleString(),
-      gain: (diff >= 0 ? "+" : "") + diff.toLocaleString(),
-      currentRS: currentScore.toLocaleString(),
-      score: currentScore.toLocaleString(),
-      startRS: session.start_score.toLocaleString(),
-    };
-    const usedCustom = await maybeSendCustomResponse("record", ctx, vars);
-    if (usedCustom) return;
-
-    response += await getTransitionSuffix();
-    await ctx.say(response, ctx.tags?.["id"]);
+      { startRS: session.start_score, currentRS: player.rankScore ?? 0 },
+      false
+    );
   } catch (error) {
     logger.error("[record] Error in record command:", error);
     await ctx.say(

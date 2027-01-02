@@ -26,6 +26,10 @@ Shows your current rank and RS in THE FINALS.
 
 Shows your session progress (RS gained/lost since stream started).
 
+If you use the Finals.ID app and your stats are public, `!record` uses your RS from Finals.ID. Otherwise it uses the ranked leaderboard.
+
+Player data from [Finals.ID](https://finals.id), licensed CC BY-NC-SA 4.0.
+
 **Example Output:**
 
 ```

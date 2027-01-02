@@ -1,4 +1,5 @@
 import { CommandUsage } from '@/db';
+import { memoizeAsync } from '@/util/memoizeAsync';
 
 export interface PlatformCommandStatsDependencies {
   countCommands: () => Promise<number>;
@@ -11,5 +12,6 @@ export function createPlatformCommandStats(deps: PlatformCommandStatsDependencie
 }
 
 export const platformCommandStats = createPlatformCommandStats({
-  countCommands: () => CommandUsage.count(),
+  // Counts every row ever recorded, and the public stats endpoints call it per request.
+  countCommands: memoizeAsync(() => CommandUsage.count(), 15_000),
 });

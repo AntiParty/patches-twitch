@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 
+let loaded = false;
+let loadedRegex: string | undefined;
 let wordsList: string[] = [];
 let phrasesList: string[] = [];
 let wordsRegexp: RegExp | null = null;
@@ -46,7 +48,10 @@ function buildPhrasesRegexp(list: string[]): RegExp | null {
 }
 
 function ensureLoaded() {
-  if (wordsRegexp && phrasesRegexp && blockRegexp !== undefined) return;
+  // Reload only when BLOCKED_REGEX was changed from outside. Testing the regexps instead
+  // would never settle while a list is empty: every message would re-read the files and
+  // append the JSON rule to BLOCKED_REGEX again.
+  if (loaded && process.env.BLOCKED_REGEX === loadedRegex) return;
 
   // Load base lists from environment or plaintext files
   wordsList = loadListFromEnvOrFile('BLOCKED_WORDS', path.join('config', 'blocked_words.txt'));
@@ -103,6 +108,8 @@ function ensureLoaded() {
   } catch (e) {
     blockRegexp = null;
   }
+  loaded = true;
+  loadedRegex = process.env.BLOCKED_REGEX;
 }
 
 export function containsBlockedWord(text?: string | null): boolean {

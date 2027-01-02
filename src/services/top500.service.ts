@@ -1,5 +1,6 @@
-import fs from 'fs/promises';
 import path from 'path';
+import { CACHE_DIR, readBoardFile, readCacheMeta } from '@/util/leaderboardCache';
+import { playerAtRank } from '@/util/leaderboardSearch';
 
 export type Top500Result =
     | { status: 'available'; season: number; score: number; player: string }
@@ -16,15 +17,13 @@ type ActiveSeason =
     | { status: 'transitioning'; season: number }
     | { status: 'unavailable' };
 
-const DEFAULT_CACHE_DIR = path.resolve(__dirname, '../../cache');
-
 /** Read the active season only; never silently fall back to a completed season. */
 async function readActiveSeason(cacheDir: string): Promise<ActiveSeason> {
-    const meta = JSON.parse(await fs.readFile(path.join(cacheDir, 'meta.json'), 'utf8'));
+    const meta = await readCacheMeta(cacheDir);
     const season = meta?.season;
     if (!Number.isInteger(season) || season <= 0) return { status: 'unavailable' };
     if (meta.transitioning) return { status: 'transitioning', season };
-    const players = JSON.parse(await fs.readFile(path.join(cacheDir, `regular_s${season}.json`), 'utf8'));
+    const players = (await readBoardFile(path.join(cacheDir, `regular_s${season}.json`))).value;
     return { status: 'ready', season, players };
 }
 
@@ -32,12 +31,12 @@ function hasValidScore(entry: any): boolean {
     return !!entry && typeof entry.rankScore === 'number' && Number.isFinite(entry.rankScore) && entry.rankScore >= 0;
 }
 
-export async function getTop500(cacheDir = DEFAULT_CACHE_DIR): Promise<Top500Result> {
+export async function getTop500(cacheDir = CACHE_DIR): Promise<Top500Result> {
     try {
         const active = await readActiveSeason(cacheDir);
         if (active.status !== 'ready') return active;
         const { season, players } = active;
-        const player = Array.isArray(players) ? players.find(entry => entry?.rank === 500) : undefined;
+        const player = Array.isArray(players) ? playerAtRank(players, 500) : undefined;
         if (!hasValidScore(player)) return { status: 'unavailable' };
         return {
             status: 'available', season, score: player.rankScore,
@@ -49,7 +48,7 @@ export async function getTop500(cacheDir = DEFAULT_CACHE_DIR): Promise<Top500Res
 }
 
 /** Last place = the entry with the highest positive-integer rank on the active season's board. */
-export async function getLastPlace(cacheDir = DEFAULT_CACHE_DIR): Promise<LastPlaceResult> {
+export async function getLastPlace(cacheDir = CACHE_DIR): Promise<LastPlaceResult> {
     try {
         const active = await readActiveSeason(cacheDir);
         if (active.status !== 'ready') return active;

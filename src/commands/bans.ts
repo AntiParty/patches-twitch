@@ -1,6 +1,6 @@
-import fs from "fs/promises";
 import path from "path";
 import logger from "../util/logger";
+import { createJsonFileCache } from "../util/jsonFileCache";
 
 const BANNED_CACHE_FILE = path.resolve(__dirname, "../../cache/banned_players.json");
 
@@ -21,12 +21,12 @@ interface CommandContext {
   tags?: Record<string, any>;
 }
 
+// The file is already sorted newest-first and filtered to active bans.
+const loadRecentBans = createJsonFileCache<BannedPlayer[]>((data) => data.slice(0, 10), 1);
+
 async function getRecentBans(count = 5): Promise<BannedPlayer[]> {
   try {
-    const raw  = await fs.readFile(BANNED_CACHE_FILE, "utf8");
-    const data = JSON.parse(raw) as BannedPlayer[];
-    // Cache is already sorted newest-first and filtered to active bans
-    return data.slice(0, count);
+    return (await loadRecentBans(BANNED_CACHE_FILE)).value.slice(0, count);
   } catch {
     return [];
   }

@@ -13,10 +13,17 @@
 const MAX_BUCKETS = 360; // 6 hours × 60 min
 const buckets = new Map<string, [number, number]>(); // [in, out]
 
-/** Returns "HH:MM" for the current local minute. */
+let currentMinute = -1;
+let currentKey = '';
+
+/** Returns "HH:MM" for the current local minute, formatted once per minute. */
 function minuteKey(): string {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const now = Date.now();
+    const minute = Math.floor(now / 60_000);
+    if (minute === currentMinute) return currentKey;
+    currentMinute = minute;
+    const d = new Date(now);
+    return currentKey = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /** Drop the oldest bucket when we exceed the cap. O(1) via Map insertion order. */

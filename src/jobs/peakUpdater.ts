@@ -1,11 +1,10 @@
 import fs from 'fs/promises';
 import path from 'path';
 import logger from '@/util/logger';
+import { CACHE_DIR } from '@/util/leaderboardCache';
 import { Channel, PeakRank } from '@/db';
 import { Op } from 'sequelize';
-import { searchPlayer } from '@/util/leaderboardSearch';
-
-const CACHE_DIR = path.resolve(__dirname, '../../cache');
+import { indexLeaderboard, searchPlayer } from '@/util/leaderboardSearch';
 
 /**
  * First season whose RS values are on the current, comparable scale.
@@ -38,21 +37,35 @@ export function selectPeakByRS(entries: SeasonRSEntry[]): SeasonRSEntry | null {
   return best;
 }
 
-async function loadAllCacheFiles(): Promise<{ file: string; data: any[] }[]> {
-  const files = await fs.readdir(CACHE_DIR);
-  const leaderboardFiles = files.filter(f => /^regular_s\d+\.json$/.test(f));
+type Standing = Omit<SeasonRSEntry, 'season' | 'file'>;
 
-  const results: { file: string; data: any[] }[] = [];
-  for (const file of leaderboardFiles) {
-    try {
-      const raw = await fs.readFile(path.join(CACHE_DIR, file), 'utf8');
-      const data = JSON.parse(raw);
-      if (Array.isArray(data)) results.push({ file: file.replace('.json', ''), data });
-    } catch {
-      // Skip unreadable files
+// Each linked player's standing per season file. Finished seasons never change, so
+// their boards are parsed again only when a player id shows up for the first time.
+const standings = new Map<string, { stamp: string; byPlayer: Map<string, Standing | null> }>();
+
+async function updateSeasonStandings(file: string, playerIds: ReadonlySet<string>): Promise<void> {
+  const fullPath = path.join(CACHE_DIR, file);
+  const stat = await fs.stat(fullPath);
+  const stamp = `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+  const known = standings.get(file);
+  const reusable = known?.stamp === stamp ? known.byPlayer : undefined;
+
+  const byPlayer = new Map<string, Standing | null>();
+  let board: any[] | null = null;
+  for (const playerId of playerIds) {
+    let standing = reusable?.get(playerId);
+    if (standing === undefined) {
+      if (!board) {
+        board = JSON.parse(await fs.readFile(fullPath, 'utf8')) as any[];
+        if (!Array.isArray(board)) throw new Error(`${file} is not a list`);
+        indexLeaderboard(board);
+      }
+      const player = searchPlayer(board, playerId);
+      standing = player && { rank: player.rank, rankScore: player.rankScore, league: player.league || null };
     }
+    byPlayer.set(playerId, standing ?? null);
   }
-  return results;
+  standings.set(file, { stamp, byPlayer });
 }
 
 export async function updatePeakRanks(): Promise<void> {
@@ -63,47 +76,56 @@ export async function updatePeakRanks(): Promise<void> {
 
   if (channels.length === 0) return;
 
-  const leaderboards = await loadAllCacheFiles();
-  if (leaderboards.length === 0) {
+  const playerIds = new Set<string>(channels.map((channel: any) => channel.player_id).filter(Boolean));
+  const files = (await fs.readdir(CACHE_DIR)).filter(f => /^regular_s\d+\.json$/.test(f));
+  const seasons: { season: number; file: string; byPlayer: Map<string, Standing | null> }[] = [];
+  for (const file of files) {
+    try {
+      await updateSeasonStandings(file, playerIds);
+      seasons.push({
+        season: parseInt(file.match(/\d+/)![0], 10),
+        file: file.replace('.json', ''),
+        byPlayer: standings.get(file)!.byPlayer,
+      });
+    } catch {
+      standings.delete(file); // Skip unreadable files
+    }
+  }
+  if (seasons.length === 0) {
     logger.warn('[peakUpdater] No cache files found, skipping peak update');
     return;
   }
 
+  const stored = new Map((await PeakRank.findAll() as any[]).map(row => [row.channel, row]));
   let updated = 0;
 
-  for (const channel of channels) {
-    const playerId = (channel as any).player_id;
+  for (const channel of channels as any[]) {
+    const playerId = channel.player_id;
     if (!playerId) continue;
 
     // Gather this player's standing in every cached season, then pick their
     // highest-RS season as the peak (rank position varies with how stacked a
     // season was; RS is the truer personal best).
     const entries: SeasonRSEntry[] = [];
-    for (const { file, data } of leaderboards) {
-      const player = searchPlayer(data, playerId);
-      if (!player) continue;
-      entries.push({
-        season: parseInt(file.match(/\d+/)?.[0] ?? '0', 10),
-        file,
-        rank: player.rank,
-        rankScore: player.rankScore,
-        league: player.league || null,
-      });
+    for (const { season, file, byPlayer } of seasons) {
+      const standing = byPlayer.get(playerId);
+      if (standing) entries.push({ season, file, ...standing });
     }
 
     const bestRegular = selectPeakByRS(entries);
     if (!bestRegular) continue;
 
     // Only update when we've found a higher RS than what's stored (peak is monotonic by RS).
-    const existing = await PeakRank.findOne({ where: { channel: (channel as any).username } });
+    const existing = stored.get(channel.username);
+    const isHigher = !existing || existing.regular_rs == null || bestRegular.rankScore > existing.regular_rs;
+    if (!isHigher && existing.player_id === playerId) continue;
 
     const updateData: any = {
-      channel: (channel as any).username,
+      channel: channel.username,
       player_id: playerId,
       updated_at: new Date(),
     };
-
-    if (!existing || (existing as any).regular_rs == null || bestRegular.rankScore > (existing as any).regular_rs) {
+    if (isHigher) {
       updateData.regular_rank = bestRegular.rank;
       updateData.regular_rs = bestRegular.rankScore;
       updateData.regular_league = bestRegular.league;

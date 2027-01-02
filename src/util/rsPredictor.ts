@@ -1,9 +1,8 @@
 import fs from "fs/promises";
 import path from "path";
 import logger from "@/util/logger";
-
-const CACHE_DIR = path.resolve(__dirname, "../../cache");
-const META_FILE = path.resolve(__dirname, "../../cache/meta.json");
+import { CACHE_DIR, getSeasonBoard, getSeasonCutoff, readCacheMeta } from "@/util/leaderboardCache";
+import { playerAtRank } from "@/util/leaderboardSearch";
 
 const HISTORY_RETENTION_DAYS = 30;
 const PREDICTION_WINDOW_DAYS = 30;
@@ -20,8 +19,7 @@ interface CacheMeta {
 
 async function readMeta(): Promise<CacheMeta> {
   try {
-    const raw = await fs.readFile(META_FILE, "utf8");
-    return JSON.parse(raw) as CacheMeta;
+    return await readCacheMeta() as CacheMeta;
   } catch {
     return { season: 9, seasonId: "s9", updatedAt: null, transitioning: false };
   }
@@ -156,11 +154,8 @@ async function getCrossSeasonPrediction(targetSeason: number): Promise<CrossSeas
   for (let s = crossFirst; s <= crossLast; s++) {
     // Final RS from leaderboard cache
     try {
-      const raw  = await fs.readFile(path.join(CACHE_DIR, `regular_s${s}.json`), "utf8");
-      const data = JSON.parse(raw) as any[];
-      const rank500 = data.find((p: any) => p.rank === 500) ?? data[499];
-      const rs = rank500?.rankScore;
-      if (typeof rs === "number" && rs > 10_000) {
+      const rs = await getSeasonCutoff(s);
+      if (rs !== null && rs > 10_000) {
         seasonData.push({ season: s, rs });
       }
     } catch { /* skip */ }
@@ -333,16 +328,14 @@ export interface PredictionResult {
 export async function updateRSHistory(): Promise<void> {
   try {
     const meta      = await readMeta();
-    const cacheFile = path.join(CACHE_DIR, `regular_s${meta.season}.json`);
-    const dataRaw   = await fs.readFile(cacheFile, "utf8");
-    const data      = JSON.parse(dataRaw);
+    const data      = await getSeasonBoard(meta.season);
 
-    if (!data || data.length < 500) {
+    if (data.length < 500) {
       logger.warn(`[RSPredictor] Insufficient data in regular_s${meta.season}.json to track Top 500.`);
       return;
     }
 
-    const rank500 = data.find((p: any) => p.rank === 500);
+    const rank500 = playerAtRank(data, 500);
     if (!rank500) {
       logger.warn(`[RSPredictor] Rank 500 player not found in regular_s${meta.season}.json`);
       return;
@@ -387,9 +380,7 @@ export async function updateRSHistory(): Promise<void> {
 export async function isRubyUnlocked(): Promise<boolean> {
   try {
     const meta = await readMeta();
-    const raw  = await fs.readFile(path.join(CACHE_DIR, `regular_s${meta.season}.json`), "utf8");
-    const data = JSON.parse(raw) as any[];
-    return data.some((p: any) => p.league === "Ruby");
+    return (await getSeasonBoard(meta.season)).some((p: any) => p.league === "Ruby");
   } catch {
     return false;
   }

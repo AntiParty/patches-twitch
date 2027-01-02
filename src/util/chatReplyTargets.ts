@@ -63,7 +63,9 @@ export class RecentChatMessages {
 
   private prune(messages: Map<string, RememberedMessage>, now: number): void {
     for (const [username, message] of messages) {
-      if (now - message.rememberedAt > this.ttlMs) messages.delete(username);
+      // remember() re-inserts, so entries run oldest to newest: stop at the first fresh one.
+      if (now - message.rememberedAt <= this.ttlMs) break;
+      messages.delete(username);
     }
     while (messages.size > this.maxMessagesPerChannel) {
       const oldestUsername = messages.keys().next().value as string | undefined;

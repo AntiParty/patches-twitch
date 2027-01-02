@@ -1,7 +1,16 @@
 import { Request, Response, NextFunction } from "express";
 import { Op } from "sequelize";
 import { RequestMetric, AnalyticsDay, metricsDbReady } from '@/dbMetrics';
-import logger from '@/util/logger';
+import { createBatchWriter } from '@/util/batchWriter';
+import { memoizeAsync } from '@/util/memoizeAsync';
+
+const requestWriter = createBatchWriter<Record<string, unknown>>({
+  name: 'request-metrics',
+  write: async (rows) => {
+    await metricsDbReady;
+    await RequestMetric.bulkCreate(rows);
+  },
+});
 
 // ---------- Tracking ----------
 const IGNORED_EXTS = ['.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.svg', '.woff', '.woff2', '.ttf', '.map'];
@@ -32,19 +41,15 @@ export function trackRequest(req: Request, res: Response, next: NextFunction) {
     const userAgent = (req.headers["user-agent"] || "unknown").slice(0, 255);
     const referer = (req.headers["referer"] || "direct").slice(0, 255);
 
-    metricsDbReady.then(() => {
-      RequestMetric.create({
-        timestamp: new Date(),
-        endpoint,
-        method,
-        responseTimeMs: duration,
-        statusCode,
-        ip,
-        userAgent,
-        referer
-      }).catch(err => {
-        logger.error('[analytics] Failed to log request:', err);
-      });
+    requestWriter.add({
+      timestamp: new Date(),
+      endpoint,
+      method,
+      responseTimeMs: duration,
+      statusCode,
+      ip,
+      userAgent,
+      referer
     });
   });
 
@@ -140,7 +145,9 @@ function aggregateRows(rows: any[]) {
  * 1. Fetch historical days from AnalyticsDay table.
  * 2. Fetch "today's" stats using aggregated database queries to save RAM.
  */
-export async function getAnalytics() {
+export const getAnalytics = memoizeAsync(loadAnalyticsReport, 5_000);
+
+async function loadAnalyticsReport() {
   await metricsDbReady;
 
   // 1. Get History
@@ -199,16 +206,16 @@ export async function getAnalytics() {
       )
     ]);
 
-    // p95 is harder in SQLite; we'll fetch just the response times (lower RAM than full rows)
-    const responseTimes = await RequestMetric.findAll({
+    // p95: let SQLite sort and return the single row at that position.
+    const p95Row = await RequestMetric.findAll({
       attributes: ['responseTimeMs'],
       where: { timestamp: { [Op.gte]: startOfToday } },
       order: [['responseTimeMs', 'ASC']],
+      offset: Math.floor(0.95 * (totalRequests - 1)),
+      limit: 1,
       raw: true
     }) as any[];
-    
-    const p95Idx = Math.floor(0.95 * (responseTimes.length - 1));
-    const p95ResponseTimeMs = responseTimes[p95Idx]?.responseTimeMs || 0;
+    const p95ResponseTimeMs = p95Row[0]?.responseTimeMs || 0;
 
     result[todayStr] = {
       totalRequests,

@@ -3,9 +3,8 @@
  * Handles rank goal tracking for THE FINALS streamers
  */
 import { Router } from 'express';
-import fs from 'fs/promises';
-import path from 'path';
 import logger from '@/util/logger';
+import { getLatestBoard } from '@/util/leaderboardCache';
 import { Channel } from '@/db';
 import { requireUserAPI } from '@/middleware/auth.middleware';
 import { isValidRank, isValidRankScore } from '@/middleware/validation.middleware';
@@ -24,38 +23,17 @@ const RANK_THRESHOLDS: { [key: number]: number } = {
     6: 0       // Ruby: Top 500 (dynamic threshold)
 };
 
-async function readLatestLeaderboard(prefix: string): Promise<any[]> {
-    const cacheDir = path.join(process.cwd(), 'cache');
-    let files: string[];
-    try {
-        files = await fs.readdir(cacheDir);
-    } catch (err: any) {
-        if (err?.code === 'ENOENT') return [];
-        throw err;
-    }
-    const latest = files
-        .filter(file => file.startsWith(prefix) && file.endsWith('.json'))
-        .map(file => ({
-            file,
-            season: parseInt(file.match(/\d+/)?.[0] ?? '0', 10),
-        }))
-        .filter(entry => entry.season > 0)
-        .sort((a, b) => b.season - a.season)[0];
-
-    if (!latest) return [];
-
-    const raw = await fs.readFile(path.join(cacheDir, latest.file), 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+async function readLatestLeaderboard(): Promise<readonly any[]> {
+    return (await getLatestBoard())?.players ?? [];
 }
 
 async function getTop500Target(): Promise<number | null> {
-    const leaderboard = await readLatestLeaderboard('regular_s');
+    const leaderboard = await readLatestLeaderboard();
     if (leaderboard.length < 500) return null;
     return Number(leaderboard[499]?.rankScore ?? 0) || null;
 }
 
-function findPlayer(leaderboard: any[], playerId: string) {
+function findPlayer(leaderboard: readonly any[], playerId: string) {
     const normalized = playerId.trim().toLowerCase();
     return leaderboard.find((player: any) => {
         const fields = [
@@ -130,7 +108,7 @@ router.get('/api/my-current-rank', requireUserAPI, async (req: any, res: any) =>
             return res.status(404).json({ error: 'No linked player ID found.' });
         }
 
-        const regular = await readLatestLeaderboard('regular_s');
+        const regular = await readLatestLeaderboard();
 
         const player = findPlayer(regular, playerId);
 
@@ -190,7 +168,7 @@ router.post('/api/my-rank-goal', requireUserAPI, async (req: any, res: any) => {
             const channel = await Channel.findOne({ where: { username } }) as any;
             const playerId = channel?.player_id?.trim();
             if (playerId) {
-                const leaderboard = await readLatestLeaderboard('regular_s');
+                const leaderboard = await readLatestLeaderboard();
                 const player = findPlayer(leaderboard, playerId);
                 achieved = isRubyAchieved(player);
             }

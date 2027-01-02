@@ -7,6 +7,7 @@
  */
 import { Op, fn, col } from 'sequelize';
 import { LookupOutcome, metricsDbReady } from '@/dbMetrics';
+import { createBatchWriter } from '@/util/batchWriter';
 import logger from '@/util/logger';
 
 /** found: answered. not_found: a viewer asked about someone we can't see. own_unranked: the streamer's own account is off the board. */
@@ -63,10 +64,17 @@ export function createLookupDemand(store: LookupDemandStore, now: () => Date = (
   };
 }
 
+const lookupWriter = createBatchWriter<Record<string, unknown>>({
+  name: 'lookup-demand',
+  write: async (rows) => {
+    await metricsDbReady;
+    await LookupOutcome.bulkCreate(rows);
+  },
+});
+
 export const lookupDemand = createLookupDemand({
   async insert(row) {
-    await metricsDbReady;
-    await LookupOutcome.create(row as any);
+    lookupWriter.add({ ...row, timestamp: new Date() });
   },
   async countByOutcome(since) {
     await metricsDbReady;

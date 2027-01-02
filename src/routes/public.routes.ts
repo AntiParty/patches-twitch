@@ -21,6 +21,8 @@ import { platformCommandStats } from '@/services/platformCommandStats.service';
 import { lookupDemand } from '@/services/lookupDemand.service';
 import { createDropsStreamersService } from '@/services/dropsStreamers.service';
 import { getBotLiveStatus, getPerformanceHistory } from '@/services/operationsAnalytics.service';
+import { getLeaderboardResponse } from '@/services/leaderboardResponse.service';
+import { getLatestBoard } from '@/util/leaderboardCache';
 import { getPublicTtk } from '@/services/ttkPublic.service';
 import { getLiveStreamsForUsers, refreshToken } from '@/util/twitchUtils';
 
@@ -469,29 +471,15 @@ router.get('/api/ruby-status', async (req: any, res: any) => {
         let threshold = await getRubyRankThreshold();
 
         if (!threshold?.threshold) {
-            const cacheDir = path.join(process.cwd(), 'cache');
-            const files = await fs.promises.readdir(cacheDir);
-            const latest = files
-                .filter(file => file.startsWith('regular_s') && file.endsWith('.json'))
-                .map(file => ({
-                    file,
-                    season: parseInt(file.match(/\d+/)?.[0] ?? '0', 10),
-                }))
-                .filter(entry => entry.season > 0)
-                .sort((a, b) => b.season - a.season)[0];
-
-            if (latest) {
-                const raw = await fs.promises.readFile(path.join(cacheDir, latest.file), 'utf8');
-                const data = JSON.parse(raw);
-                if (Array.isArray(data) && data.length >= 500) {
-                    const entry = data[499];
-                    threshold = {
-                        season: latest.season,
-                        league: entry.league,
-                        threshold: Number(entry.rankScore ?? 0),
-                        player: entry.name,
-                    };
-                }
+            const latest = await getLatestBoard();
+            const entry = latest?.players[499];
+            if (latest && entry) {
+                threshold = {
+                    season: latest.season,
+                    league: entry.league,
+                    threshold: Number(entry.rankScore ?? 0),
+                    player: entry.name,
+                };
             }
         }
 
@@ -1017,51 +1005,19 @@ router.get('/leaderboard', (_req: Request, res: Response) => {
 
 // ── Leaderboard data API ──────────────────────────────────────
 router.get('/api/leaderboard', async (req: Request, res: Response) => {
-    const cacheDir = path.join(process.cwd(), 'cache');
-    const mode = 'ranked';
-    const prefix = 'regular_s';
-
     try {
-        const files = await fs.promises.readdir(cacheDir);
-        const matched = files
-            .filter(f => f.startsWith(prefix) && f.endsWith('.json'))
-            .map(f => {
-                const num = parseInt(f.match(/\d+/)?.[0] ?? '0', 10);
-                return { file: f, season: num };
-            })
-            .filter(x => x.season > 0)
-            .sort((a, b) => b.season - a.season);
-
-        if (!matched.length) {
+        const response = await getLeaderboardResponse();
+        if (!response) {
             res.status(404).json({ error: 'No leaderboard data found.' });
             return;
         }
 
-        const latest = matched[0];
-        const filePath = path.join(cacheDir, latest.file);
-        const stat = await fs.promises.stat(filePath);
-        const raw = await fs.promises.readFile(filePath, 'utf8');
-        const data = JSON.parse(raw);
-
-        // Check times are written by the bot's cache updater; absent until its first poll.
-        let lastCheckedAt: string | null = null;
-        let nextCheckAt: string | null = null;
-        try {
-            const meta = JSON.parse(await fs.promises.readFile(path.join(cacheDir, 'meta.json'), 'utf8'));
-            lastCheckedAt = typeof meta?.lastCheckedAt === 'string' ? meta.lastCheckedAt : null;
-            nextCheckAt = typeof meta?.nextCheckAt === 'string' ? meta.nextCheckAt : null;
-        } catch {
-            // meta.json missing — leave both null
-        }
-
-        res.json({
-            season: latest.season,
-            mode,
-            updated: stat.mtime.toISOString(),
-            lastCheckedAt,
-            nextCheckAt,
-            data: Array.isArray(data) ? data : [],
-        });
+        const encoding = (['br', 'gzip'] as const).find(name => req.acceptsEncodings(name)) ?? 'identity';
+        res.vary('Accept-Encoding');
+        res.setHeader('ETag', response.etag);
+        res.setHeader('Cache-Control', 'no-cache'); // store it, but revalidate with the ETag
+        if (encoding !== 'identity') res.setHeader('Content-Encoding', encoding);
+        res.type('json').send(await response.encode(encoding));
     } catch (err) {
         logger.error('[leaderboard] Error reading cache:', err);
         res.status(500).json({ error: 'Failed to load leaderboard data.' });

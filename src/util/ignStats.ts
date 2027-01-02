@@ -3,6 +3,7 @@ import fetch from 'node-fetch';
 import { IGNVisit, metricsDbReady } from '@/dbMetrics';
 import { Op, Sequelize } from 'sequelize';
 import logger from '@/util/logger';
+import { memoizeAsync } from '@/util/memoizeAsync';
 import { TWITCH_HTTP_TIMEOUT_MS, fetchTimeoutSignal } from '@/util/httpTimeouts';
 
 const BOT_KEYWORDS = [
@@ -103,7 +104,9 @@ export async function trackIGNVisit(req: Request) {
 /**
  * Aggregates statistics for the IGN dashboard.
  */
-export async function getIGNStats() {
+export const getIGNStats = memoizeAsync(loadIGNStats, 2_500);
+
+async function loadIGNStats() {
     await metricsDbReady;
 
     const now = new Date();

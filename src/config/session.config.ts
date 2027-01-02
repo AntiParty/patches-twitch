@@ -3,6 +3,7 @@ import session from 'express-session';
 import SequelizeStore from 'connect-session-sequelize';
 import { sequelizeSessions, dbSessionsReady } from '@/dbSessions';
 import logger from '@/util/logger';
+import { throttleSessionTouch } from '@/util/throttledTouch';
 
 // Validate required secrets at startup
 const SESSION_SECRET = process.env.SESSION_SECRET;
@@ -31,6 +32,8 @@ const sessionStore = new SessionStore({
     expiration: 7 * 24 * 60 * 60 * 1000, // Sessions expire after 7 days
     disableTouch: false, // Update session expiry on each request
 });
+
+throttleSessionTouch(sessionStore);
 
 // Session configuration
 export const sessionConfig: session.SessionOptions = {

@@ -84,6 +84,25 @@ describe('stream session poller', () => {
     assert.equal(session?.start_score, 44123);
   });
 
+  it('marks a channel live once and writes nothing while it stays live', async () => {
+    const read = () => Channel.findOne({ where: { username } }) as Promise<any>;
+    await runPollCycle();
+    await runPollCycle();
+    const first = await read();
+    assert.equal(first.is_live, true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runPollCycle();
+    assert.deepEqual((await read()).updatedAt, first.updatedAt);
+
+    (twitchUtils.getLiveStreamsForUsers as any) = async () => [];
+    await runPollCycle();
+    const offline = await read();
+    assert.equal(offline.is_live, false);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runPollCycle();
+    assert.deepEqual((await read()).updatedAt, offline.updatedAt);
+  });
+
   it('ignores a banned channel that is live', async () => {
     let alerts = 0;
     let evaluations = 0;

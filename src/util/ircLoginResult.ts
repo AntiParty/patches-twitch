@@ -8,3 +8,16 @@ export function getIrcLoginResult(line: string): 'accepted' | 'rejected' | null 
   if (LOGIN_REJECTED.test(line)) return 'rejected';
   return null;
 }
+
+// Same anchoring for the other server lines: a chat message that merely contains
+// "pong" or "banned" is not one of them.
+const PONG = /^(?::\S+ )?PONG(?: |$)/;
+const ERROR_NOTICE = /^(?:@\S+ )?:tmi\.twitch\.tv NOTICE \S+ :.*(?:Error logging in|authentication|banned)/;
+
+export function isIrcPong(line: string): boolean {
+  return PONG.test(line);
+}
+
+export function isIrcErrorNotice(line: string): boolean {
+  return ERROR_NOTICE.test(line);
+}

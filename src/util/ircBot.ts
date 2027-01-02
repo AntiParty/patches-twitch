@@ -12,7 +12,7 @@ import { recordOperationalEvent } from "../services/operationalEvents.service";
 import { devModeChannels } from "./devModeState";
 import { stripInvisibleChars } from "./chatText";
 import { createIrcLineBuffer } from "./ircLineBuffer";
-import { getIrcLoginResult } from "./ircLoginResult";
+import { getIrcLoginResult, isIrcErrorNotice, isIrcPong } from "./ircLoginResult";
 import { createSlidingWindowLimiter } from "./concurrency";
 import { dispatchChatMessage } from "../chat/dispatchChatMessage";
 import { chatSendLimiter, ChatQueueFullError } from "./chatSendLimiter";
@@ -672,13 +672,7 @@ export const startChatBot = async (
   socket.on("data", async (data) => {
     const completeLines = takeLines(data.toString());
     if (completeLines.length === 0) return;
-    const rawData = completeLines.join("\r\n");
     const loginResults = completeLines.map(getIrcLoginResult);
-
-    // Only log PRIVMSG (actual chat) and potential errors, not PING/PONG spam
-    if (rawData.includes("PRIVMSG") || rawData.includes("NOTICE") || rawData.includes("Login")) {
-      //logger.info(`[DEBUG] IRC from ${sanitizedUsername}: ${rawData.replace(/\r\n/g, ' | ')}`);
-    }
 
     // Auth success: Twitch sends numeric 001 ("Welcome, GLHF!") only after
     // PASS/NICK have been accepted. This is the real "we're connected" signal
@@ -758,18 +752,8 @@ export const startChatBot = async (
 
       return;
     }
-    // Only log NOTICE messages that indicate actual errors
-    if (rawData.includes("Error logging in") || 
-        (rawData.includes("NOTICE") && (rawData.includes("authentication") || rawData.includes("banned")))) {
-      logger.error(`[ircBot] Twitch IRC login error for ${sanitizedUsername}: ${rawData}`);
-    }
 
-    const lines = rawData.split("\r\n");
-
-    for (const line of lines) {
-
-      if (!line) continue;
-
+    for (const line of completeLines) {
       // Update last-activity on any incoming data line to avoid false timeouts
       lastActivity = Date.now();
 
@@ -779,7 +763,13 @@ export const startChatBot = async (
       }
 
       // Some servers may send PONG; treat it as activity and continue
-      if (line.toUpperCase().includes("PONG")) {
+      if (isIrcPong(line)) {
+        continue;
+      }
+
+      // Only log NOTICE messages that indicate actual errors
+      if (isIrcErrorNotice(line)) {
+        logger.error(`[ircBot] Twitch IRC login error for ${sanitizedUsername}: ${line}`);
         continue;
       }
 

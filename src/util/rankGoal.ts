@@ -9,6 +9,8 @@
  *             at that position, so the target moves with the leaderboard.
  */
 
+import { playerAtRank } from '@/util/leaderboardSearch';
+
 export type GoalType = 'league' | 'rs' | 'rank';
 
 export const RUBY_CUTOFF_RANK = 500;
@@ -134,11 +136,11 @@ export function resolveGoalTarget(goal: ParsedGoal, leaderboard: LeaderboardPlay
         return { type: 'rs', label: goal.label, targetRS: goal.rs ?? null, targetRank: null };
     }
     if (goal.type === 'rank') {
-        const holder = leaderboard?.find((p) => p.rank === goal.rank);
+        const holder = leaderboard && goal.rank != null ? playerAtRank(leaderboard, goal.rank) : null;
         return { type: 'rank', label: goal.label, targetRS: holder?.rankScore ?? null, targetRank: goal.rank ?? null };
     }
     if (goal.label === 'Ruby') {
-        const cutoff = leaderboard?.find((p) => p.rank === RUBY_CUTOFF_RANK);
+        const cutoff = leaderboard && playerAtRank(leaderboard, RUBY_CUTOFF_RANK);
         return { type: 'league', label: 'Ruby', targetRS: cutoff?.rankScore ?? null, targetRank: RUBY_CUTOFF_RANK };
     }
     const threshold = LEAGUE_THRESHOLDS.find((l) => l.label.toLowerCase() === goal.label.toLowerCase());

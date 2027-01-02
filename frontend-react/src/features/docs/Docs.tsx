@@ -214,6 +214,8 @@ export function Docs() {
 
         <Section id="record-vars" title="!record Command">
           <p>Tracks session progress (RS gained/lost) since you went live.</p>
+          <p>If you use the Finals.ID app and your stats are public, <code>!record</code> uses your RS from Finals.ID. Otherwise it uses the ranked leaderboard.</p>
+          <p>Player data from <a href="https://finals.id" target="_blank" rel="noreferrer">Finals.ID</a>, licensed CC BY-NC-SA 4.0.</p>
           <VarGrid
             vars={[
               ['{sessionRS}', 'RS gained or lost this session (e.g. +120).'],

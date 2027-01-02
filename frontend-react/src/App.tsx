@@ -142,7 +142,8 @@ export default function App() {
         <Route path="/botmetrics" element={<BotMetrics />} />
 
         {/* OBS overlay (transparent, no chrome). Legacy /overlays/*.html stays on backend. */}
-        <Route path="/overlay/:theme" element={<Overlay />} />
+        {/* No fallback: a spinner would show up on stream. */}
+        <Route path="/overlay/:theme" element={<Suspense fallback={null}><Overlay /></Suspense>} />
 
         {/* Standalone full-page message screens */}
         <Route path="/banned" element={<Banned />} />

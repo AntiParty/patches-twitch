@@ -21,17 +21,27 @@ export function createBatchWriter<T>({
   let writing: Promise<void> = Promise.resolve();
   let registered = false;
 
+  async function writeBatch(batch: T[]): Promise<void> {
+    try {
+      await write(batch);
+    } catch (error: any) {
+      // The insert is all or nothing, so find the bad row instead of losing its neighbours.
+      // A locked database would fail every row, each after a long wait.
+      if (batch.length === 1 || error?.name === 'SequelizeTimeoutError') {
+        logger.error(`[${name}] Failed to write ${batch.length} rows:`, error);
+        return;
+      }
+      for (const row of batch) await writeBatch([row]);
+    }
+  }
+
   function flush(): Promise<void> {
     if (timer) clearTimeout(timer);
     timer = null;
     if (rows.length > 0) {
       const batch = rows;
       rows = [];
-      writing = writing
-        .then(() => write(batch))
-        .then(() => undefined, (error) => {
-          logger.error(`[${name}] Failed to write ${batch.length} rows:`, error);
-        });
+      writing = writing.then(() => writeBatch(batch));
     }
     return writing;
   }

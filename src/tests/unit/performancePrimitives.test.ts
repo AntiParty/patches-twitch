@@ -76,6 +76,28 @@ describe('createBatchWriter', () => {
     await writer.flush();
     assert.deepEqual(writes, [[2]]);
   });
+
+  it('loses only the bad row of a batch, and does not retry rows on a locked database', async () => {
+    const attempts: number[][] = [];
+    let locked = false;
+    const writer = createBatchWriter<number>({
+      name: 'test', flushMs: 60_000, registerShutdown: () => undefined,
+      write: async (rows) => {
+        attempts.push(rows);
+        if (locked) throw Object.assign(new Error('busy'), { name: 'SequelizeTimeoutError' });
+        if (rows.includes(2)) throw new Error('constraint');
+      },
+    });
+    [1, 2, 3].forEach((n) => writer.add(n));
+    await writer.flush();
+    assert.deepEqual(attempts, [[1, 2, 3], [1], [2], [3]]);
+
+    attempts.length = 0;
+    locked = true;
+    [4, 5].forEach((n) => writer.add(n));
+    await writer.flush();
+    assert.deepEqual(attempts, [[4, 5]]);
+  });
 });
 
 describe('memoizeAsync', () => {

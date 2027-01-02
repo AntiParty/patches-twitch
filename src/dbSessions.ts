@@ -29,10 +29,15 @@ const sequelizeSessions = new Sequelize({
 export const dbSessionsReady = sequelizeSessions.authenticate()
     .then(async () => {
         // Same settings as the other databases. NORMAL skips the fsync per write; a power
-        // cut can lose the last few session writes but not damage the file.
-        await sequelizeSessions.query('PRAGMA journal_mode=WAL;');
-        await sequelizeSessions.query('PRAGMA busy_timeout=5000;');
-        await sequelizeSessions.query('PRAGMA synchronous=NORMAL;');
+        // cut can lose the last few session writes but not damage the file. Sessions work
+        // without these, so a failure here must not stop the server.
+        try {
+            await sequelizeSessions.query('PRAGMA busy_timeout=5000;');
+            await sequelizeSessions.query('PRAGMA journal_mode=WAL;');
+            await sequelizeSessions.query('PRAGMA synchronous=NORMAL;');
+        } catch (err) {
+            logger.warn('[dbSessions] Could not apply the WAL settings:', err);
+        }
         logger.info('[dbSessions] Session database connection established');
         return sequelizeSessions.sync(); // Sync tables
     })

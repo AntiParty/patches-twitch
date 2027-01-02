@@ -6,25 +6,10 @@ import { Router, Request, Response } from 'express';
 import { getRSPrediction } from '@/util/rsPredictor';
 import logger from '@/util/logger';
 import { rateLimitByIP } from '@/middleware/security';
-import path from 'path';
-import fs from 'fs/promises';
-import { Channel } from '@/db';
+import { getLatestBoard } from '@/util/leaderboardCache';
+import { findPlayerById } from '@/util/leaderboardSearch';
 
 const router = Router();
-
-// Helper: Get latest leaderboard file
-async function getLatestCacheFile(prefix: string): Promise<string | null> {
-    const cacheDir = path.resolve(process.cwd(), "cache");
-    try {
-        const files = await fs.readdir(cacheDir);
-        const matched = files
-            .filter(f => f.startsWith(prefix) && f.endsWith(".json"))
-            .map(f => ({ file: f, season: parseInt(f.match(/\d+/)?.[0] ?? "0", 10) }))
-            .filter(x => x.season > 0)
-            .sort((a, b) => b.season - a.season);
-        return matched.length > 0 ? path.join(cacheDir, matched[0].file) : null;
-    } catch { return null; }
-}
 
 // CORS Middleware for Developer API
 const allowCors = (req: Request, res: Response, next: Function) => {
@@ -120,18 +105,15 @@ router.get('/api/v1/player/:name', async (req: Request, res: Response) => {
         const nameQuery = req.params.name.toLowerCase().trim();
         
         // Load latest leaderboard data
-        const leaderboardPath = await getLatestCacheFile("regular_s");
-        
-        if (!leaderboardPath) {
+        const board = await getLatestBoard();
+
+        if (!board) {
              res.status(503).json({ error: { code: 'unavailable', message: "Leaderboard data unavailable." }});
              return;
         }
 
-        const rawData = await fs.readFile(leaderboardPath, "utf8");
-        const leaderboard = JSON.parse(rawData);
-        
         // Find player (exact match or Name#Tag)
-        const player = leaderboard.find((p: any) => p.name.toLowerCase() === nameQuery);
+        const player = findPlayerById(board.players, nameQuery);
 
         if (!player) {
             res.status(404).json({ error: { code: 'not_found', message: "Player not found in Top 1000." }});

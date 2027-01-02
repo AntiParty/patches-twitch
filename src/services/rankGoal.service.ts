@@ -5,7 +5,7 @@
 import { Op } from 'sequelize';
 import { Channel, RankGoal, RankProgress, StreamSession } from '@/db';
 import logger from '@/util/logger';
-import { searchPlayer } from '@/util/leaderboardSearch';
+import { indexLeaderboard, searchPlayer } from '@/util/leaderboardSearch';
 import { getLatestLeaderboardData } from '@/util/leaderboardCache';
 import {
     computeGoalProgress,
@@ -26,13 +26,22 @@ export async function updateRankProgress(leaderboard: LeaderboardPlayer[], seaso
         where: { player_id: { [Op.ne]: null }, banned: false },
         attributes: ['username', 'player_id'],
     }) as any[];
+    if (channels.length === 0) return;
+
+    indexLeaderboard(leaderboard);
+    const [progressRows, openGoals] = await Promise.all([
+        RankProgress.findAll() as Promise<any[]>,
+        RankGoal.findAll({ where: { achieved: false } }) as Promise<any[]>,
+    ]);
+    const progressByChannel = new Map(progressRows.map((row) => [row.channel, row]));
+    const goalByChannel = new Map(openGoals.map((goal) => [goal.channel, goal]));
 
     for (const channel of channels) {
         try {
             const player = searchPlayer(leaderboard, String(channel.player_id)) as LeaderboardPlayer | null;
             if (!player) continue;
 
-            const row = await RankProgress.findOne({ where: { channel: channel.username } }) as any;
+            const row = progressByChannel.get(channel.username);
             const now = new Date();
 
             if (!row) {
@@ -45,17 +54,25 @@ export async function updateRankProgress(leaderboard: LeaderboardPlayer[], seaso
                 await row.update({ last_rs: player.rankScore, last_change: change, last_change_at: change == null ? null : now, updated_at: now });
             }
 
-            await markGoalAchieved(channel.username, player, leaderboard);
+            const goal = goalByChannel.get(channel.username);
+            if (goal && goalProgress(goal, player, leaderboard).achieved) {
+                await markGoalAchieved(channel.username, player, leaderboard);
+            }
         } catch (err) {
             logger.error(`[rankGoal] Failed to update progress for ${channel.username}:`, err);
         }
     }
 }
 
+function goalProgress(goal: any, player: LeaderboardPlayer, leaderboard: LeaderboardPlayer[]) {
+    return computeGoalProgress(normalizeStoredGoal(goal), goal.starting_rank_score, player, leaderboard);
+}
+
+/** Re-reads the goal: the streamer may have replaced it since the batch was loaded. */
 async function markGoalAchieved(channel: string, player: LeaderboardPlayer, leaderboard: LeaderboardPlayer[]) {
     const goal = await RankGoal.findOne({ where: { channel, achieved: false } }) as any;
     if (!goal) return;
-    const progress = computeGoalProgress(normalizeStoredGoal(goal), goal.starting_rank_score, player, leaderboard);
+    const progress = goalProgress(goal, player, leaderboard);
     if (progress.achieved) {
         await goal.update({ achieved: true, achieved_at: new Date() });
         logger.info(`[rankGoal] ${channel} reached goal ${progress.target.label}`);
@@ -84,14 +101,17 @@ export interface GoalSnapshot {
     leaderboard: LeaderboardPlayer[] | null;
 }
 
-export async function getGoalSnapshot(channel: string, playerId: string): Promise<GoalSnapshot> {
+/** `sessionChange: false` skips that lookup for callers that don't use it. */
+export async function getGoalSnapshot(channel: string, playerId: string, options: { sessionChange?: boolean } = {}): Promise<GoalSnapshot> {
     const leaderboard = await getLatestLeaderboardData() as LeaderboardPlayer[] | null;
     const player = searchPlayer(leaderboard, playerId) as LeaderboardPlayer | null;
-    const stored = await RankGoal.findOne({ where: { channel } }) as any;
+    const [stored, lastGame] = await Promise.all([
+        RankGoal.findOne({ where: { channel } }) as Promise<any>,
+        getLastGame(channel),
+    ]);
     const goal = stored ? normalizeStoredGoal(stored) : null;
     const progress = goal && player ? computeGoalProgress(goal, stored.starting_rank_score, player, leaderboard) : null;
-    const lastGame = await getLastGame(channel);
-    const sessionChange = player ? await getSessionChange(channel, player.rankScore) : null;
+    const sessionChange = player && options.sessionChange !== false ? await getSessionChange(channel, player.rankScore) : null;
     return { player, goal, progress, lastGame, sessionChange, leaderboard };
 }
 

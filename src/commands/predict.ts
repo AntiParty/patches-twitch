@@ -1,7 +1,6 @@
-import { getRSPrediction, type PredictionResult } from "../util/rsPredictor";
+import { getRSPrediction, isRubyUnlocked, type PredictionResult } from "../util/rsPredictor";
 import logger from "../util/logger";
-import fs from "fs/promises";
-import path from "path";
+import { readCacheMeta } from "../util/leaderboardCache";
 
 /**
  * Builds the chat line for a prediction result.
@@ -25,20 +24,9 @@ export function buildPredictResponse(prediction: PredictionResult): string {
   return `T500 Cutoff (${prediction.remainingDays}d): ~${target} RS${trendPart}${rush}`;
 }
 
-async function isRubyUnlocked(season: number): Promise<boolean> {
-  try {
-    const file = path.resolve(__dirname, `../../cache/regular_s${season}.json`);
-    const data = JSON.parse(await fs.readFile(file, "utf8")) as any[];
-    return data.some((p: any) => p.league === "Ruby");
-  } catch {
-    return false;
-  }
-}
-
 async function isSeasonTransitioning(): Promise<{ transitioning: boolean; season: number }> {
   try {
-    const raw  = await fs.readFile(path.resolve(__dirname, "../../cache/meta.json"), "utf8");
-    const meta = JSON.parse(raw);
+    const meta = await readCacheMeta();
     return { transitioning: !!meta?.transitioning, season: meta?.season ?? 0 };
   } catch {
     return { transitioning: false, season: 0 };
@@ -71,7 +59,7 @@ export const execute = async (
     // Ruby must be unlocked before the prediction is meaningful — cross-season
     // models are calibrated on Ruby-era data and will produce wildly inaccurate
     // numbers early in a season before Ruby has appeared on the leaderboard.
-    const rubyUnlocked = await isRubyUnlocked(season);
+    const rubyUnlocked = await isRubyUnlocked();
     if (!rubyUnlocked) {
       await ctx.say(`Ruby hasn't unlocked yet this season — prediction unavailable.`, messageId);
       return;

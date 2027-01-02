@@ -312,6 +312,8 @@ export const metricsDbReady = sequelizeMetrics
     try {
       await sequelizeMetrics.query("PRAGMA journal_mode=WAL;");
       await sequelizeMetrics.query("PRAGMA busy_timeout=5000;"); // 5 second timeout
+      // Safe with WAL: a power cut can lose the last few metrics rows but not damage the file.
+      await sequelizeMetrics.query("PRAGMA synchronous=NORMAL;");
       logger.info("[metrics-db] metrics DB ready (WAL mode enabled)");
     } catch (err) {
       logger.warn("[metrics-db] Could not enable WAL mode:", err);

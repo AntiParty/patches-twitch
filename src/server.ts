@@ -19,7 +19,7 @@ import { redactUrl } from "@/util/logRedaction";
 import path from "path";
 import { trackRequest, loadAnalytics } from "@/util/webAnalytics";
 import { trackIGNVisit } from "@/util/ignStats";
-import { csrfProtection } from "@/middleware/csrf.middleware";
+import { lazyCsrfProtection } from "@/middleware/csrf.middleware";
 import { startCacheUpdater } from "@/jobs/cacheUpdater";  
 
 import { blockSuspiciousRequests, rateLimitByIP } from "@/middleware/security";
@@ -153,6 +153,9 @@ const REACT_BACKEND_PREFIXES = [
   '/statistics/login', '/botmetrics/login', '/analytics-dashboard', '/test-api', '/analyst',
 ];
 
+// Vite puts a content hash in these names, so a changed file always has a new URL.
+const HASHED_ASSET = /[\\/]assets[\\/][^\\/]+-[\w-]{8}\.(?:js|css|woff2?|png|svg|jpg|webp)$/;
+
 function isReactBackendPath(p: string): boolean {
   return REACT_BACKEND_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix + '/'));
 }
@@ -250,6 +253,8 @@ export const setupServer = () => {
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('index.html')) {
             res.setHeader('Cache-Control', 'no-cache');
+          } else if (HASHED_ASSET.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
         },
       }),
@@ -268,12 +273,17 @@ export const setupServer = () => {
     if (req.path === '/health' || req.path.startsWith('/api/overlay/data/') || req.path.startsWith('/api/overlay/config/') || req.path.startsWith('/admin/db')) {
       return next();
     }
-    csrfProtection(req, res, next);
+    lazyCsrfProtection(req, res, next);
   });
 
   app.use((req, res, next) => {
+    // A getter, so only views that render the token create one.
     if (req.csrfToken) {
-      res.locals.csrfToken = req.csrfToken();
+      Object.defineProperty(res.locals, 'csrfToken', {
+        enumerable: true,
+        configurable: true,
+        get: () => req.csrfToken(),
+      });
     }
     next();
   });

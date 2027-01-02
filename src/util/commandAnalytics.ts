@@ -4,7 +4,7 @@
  */
 import { CommandUsage, sequelize } from '@/db';
 import { Op } from 'sequelize';
-import logger from './logger';
+import { createBatchWriter } from './batchWriter';
 
 export interface CommandUsageData {
   channel: string;
@@ -16,25 +16,25 @@ export interface CommandUsageData {
   error_message?: string;
 }
 
+const commandUsageWriter = createBatchWriter<Record<string, unknown>>({
+  name: 'command-usage',
+  write: (rows) => CommandUsage.bulkCreate(rows),
+});
+
 /**
- * Track a command execution
+ * Track a command execution. Written in the next batch, about a second later.
  */
 export async function trackCommandUsage(data: CommandUsageData): Promise<void> {
-  try {
-    await CommandUsage.create({
-      channel: data.channel,
-      command: data.command,
-      user: data.user,
-      user_id: data.user_id || null,
-      success: data.success,
-      response_time_ms: data.response_time_ms || null,
-      error_message: data.error_message || null,
-      timestamp: new Date(),
-    });
-  } catch (err) {
-    // Don't let analytics failures break command execution
-    logger.error('Failed to track command usage:', err);
-  }
+  commandUsageWriter.add({
+    channel: data.channel,
+    command: data.command,
+    user: data.user,
+    user_id: data.user_id || null,
+    success: data.success,
+    response_time_ms: data.response_time_ms || null,
+    error_message: data.error_message || null,
+    timestamp: new Date(),
+  });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { getLiveStreamsForUsers, refreshToken } from '../util/twitchUtils';
 import { getActiveSessions, Channel, StreamSession, PredictionAutomationRun } from '../db';
 import { sendDiscordAlert } from '../handlers/discordHandler';
@@ -68,7 +69,6 @@ async function ensureAppTokenValid(): Promise<string> {
  * once per run, throttled, so it's visible without spamming.
  */
 export async function detectStuckRuns(now: number = Date.now()): Promise<void> {
-  const { Op } = require('sequelize');
   const transientCutoff = new Date(now - STUCK_TRANSIENT_MS);
   const attentionCutoff = new Date(now - STUCK_ATTENTION_MS);
 
@@ -140,14 +140,22 @@ export async function runPollCycle(): Promise<void> {
 
   // Update LIVE users individually (to save their specific thumbnail URL)
   for (const liveUser of liveStreams) {
+    const thumbnail = liveUser.thumbnailUrl || null;
     try {
+      // Skip rows that already match, so a steady poll writes nothing.
       await Channel.update(
         {
           is_live: true,
-          stream_thumbnail_url: liveUser.thumbnailUrl || null,
+          stream_thumbnail_url: thumbnail,
         },
         {
-          where: sequelizeCaseInsensitiveWhere('username', liveUser.username),
+          where: {
+            [Op.and]: [
+              sequelizeCaseInsensitiveWhere('username', liveUser.username),
+              { [Op.or]: [{ is_live: false }, { stream_thumbnail_url: { [thumbnail === null ? Op.not : Op.is]: null } },
+                ...(thumbnail === null ? [] : [{ stream_thumbnail_url: { [Op.ne]: thumbnail } }])] },
+            ],
+          } as any,
         },
       );
     } catch (error) {
@@ -169,7 +177,6 @@ export async function runPollCycle(): Promise<void> {
   const offlineUsernames = trackedUsers.filter(u => !liveUsernamesLower.has(u.toLowerCase()));
   if (offlineUsernames.length > 0) {
     try {
-      const { Op } = require('sequelize');
       await Channel.update(
         {
           is_live: false,
@@ -178,6 +185,7 @@ export async function runPollCycle(): Promise<void> {
         {
           where: {
             username: { [Op.in]: offlineUsernames },
+            [Op.or]: [{ is_live: true }, { stream_thumbnail_url: { [Op.not]: null } }],
           },
         },
       );

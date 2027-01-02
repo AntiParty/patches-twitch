@@ -27,7 +27,12 @@ const sequelizeSessions = new Sequelize({
 
 // Initialize database connection
 export const dbSessionsReady = sequelizeSessions.authenticate()
-    .then(() => {
+    .then(async () => {
+        // Same settings as the other databases. NORMAL skips the fsync per write; a power
+        // cut can lose the last few session writes but not damage the file.
+        await sequelizeSessions.query('PRAGMA journal_mode=WAL;');
+        await sequelizeSessions.query('PRAGMA busy_timeout=5000;');
+        await sequelizeSessions.query('PRAGMA synchronous=NORMAL;');
         logger.info('[dbSessions] Session database connection established');
         return sequelizeSessions.sync(); // Sync tables
     })

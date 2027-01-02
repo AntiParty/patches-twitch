@@ -1,43 +1,103 @@
 /*
  * Root router. Layout shells wrap their routes. All pages are migrated;
- * chart-heavy routes (Statistics, Admin Overview/Health) are lazy-loaded.
+ * everything except the landing page is lazy-loaded.
  */
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { Spinner } from '@/components/feedback/Spinner'
 import { AppLayout } from '@/layouts/AppLayout'
-import { DashboardLayout } from '@/layouts/DashboardLayout'
-import { AdminLayout } from '@/layouts/AdminLayout'
 import { ProtectedRoute } from '@/routes/ProtectedRoute'
 import { RouteMeta } from '@/routes/RouteMeta'
 import { Landing } from '@/features/landing/Landing'
-import { NotFound } from '@/pages/NotFound'
-import { Overview } from '@/features/dashboard/Overview'
-import { Commands } from '@/features/dashboard/Commands'
-import { Settings } from '@/features/dashboard/Settings'
-import { RankTracker } from '@/features/dashboard/RankTracker'
-import { Overlays } from '@/features/dashboard/Overlays'
-import { Predictions } from '@/features/dashboard/Predictions'
-import { Giveaways } from '@/features/dashboard/Giveaways'
-import { CustomBot } from '@/features/dashboard/CustomBot'
-import { Leaderboard } from '@/features/leaderboard/Leaderboard'
-import { Cheaters } from '@/features/cheaters/Cheaters'
-import { Subscribe } from '@/features/subscribe/Subscribe'
-import { Docs } from '@/features/docs/Docs'
-import { Developer } from '@/features/developer/Developer'
-import { Legal } from '@/features/legal/Legal'
-import { Drops as TwitchDrops } from '@/features/drops/Drops'
-import { Banned } from '@/pages/Banned'
-import { SystemMessage } from '@/pages/SystemMessage'
-import { Overlay } from '@/features/overlays/Overlay'
-import { Users as AdminUsers } from '@/features/admin/Users'
-import { Channels as AdminChannels } from '@/features/admin/Channels'
-import { Audit as AdminAudit } from '@/features/admin/Audit'
-import { MessageBot as AdminMessageBot } from '@/features/admin/MessageBot'
-import { Drops as AdminDrops } from '@/features/admin/Drops'
-import { Trolls as AdminTrolls } from '@/features/admin/Trolls'
-import { Balance as AdminBalance } from '@/features/admin/Balance'
-import { Cheaters as AdminCheaters } from '@/features/admin/Cheaters'
+
+// Only the landing page and its shell ship in the main bundle; every other route loads on demand.
+const DashboardLayout = lazy(() =>
+  import('@/layouts/DashboardLayout').then((m) => ({ default: m.DashboardLayout })),
+)
+const AdminLayout = lazy(() =>
+  import('@/layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })),
+)
+const NotFound = lazy(() =>
+  import('@/pages/NotFound').then((m) => ({ default: m.NotFound })),
+)
+const Overview = lazy(() =>
+  import('@/features/dashboard/Overview').then((m) => ({ default: m.Overview })),
+)
+const Commands = lazy(() =>
+  import('@/features/dashboard/Commands').then((m) => ({ default: m.Commands })),
+)
+const Settings = lazy(() =>
+  import('@/features/dashboard/Settings').then((m) => ({ default: m.Settings })),
+)
+const RankTracker = lazy(() =>
+  import('@/features/dashboard/RankTracker').then((m) => ({ default: m.RankTracker })),
+)
+const Overlays = lazy(() =>
+  import('@/features/dashboard/Overlays').then((m) => ({ default: m.Overlays })),
+)
+const Predictions = lazy(() =>
+  import('@/features/dashboard/Predictions').then((m) => ({ default: m.Predictions })),
+)
+const Giveaways = lazy(() =>
+  import('@/features/dashboard/Giveaways').then((m) => ({ default: m.Giveaways })),
+)
+const CustomBot = lazy(() =>
+  import('@/features/dashboard/CustomBot').then((m) => ({ default: m.CustomBot })),
+)
+const Leaderboard = lazy(() =>
+  import('@/features/leaderboard/Leaderboard').then((m) => ({ default: m.Leaderboard })),
+)
+const Cheaters = lazy(() =>
+  import('@/features/cheaters/Cheaters').then((m) => ({ default: m.Cheaters })),
+)
+const Subscribe = lazy(() =>
+  import('@/features/subscribe/Subscribe').then((m) => ({ default: m.Subscribe })),
+)
+const Docs = lazy(() =>
+  import('@/features/docs/Docs').then((m) => ({ default: m.Docs })),
+)
+const Developer = lazy(() =>
+  import('@/features/developer/Developer').then((m) => ({ default: m.Developer })),
+)
+const Legal = lazy(() =>
+  import('@/features/legal/Legal').then((m) => ({ default: m.Legal })),
+)
+const TwitchDrops = lazy(() =>
+  import('@/features/drops/Drops').then((m) => ({ default: m.Drops })),
+)
+const Banned = lazy(() =>
+  import('@/pages/Banned').then((m) => ({ default: m.Banned })),
+)
+const SystemMessage = lazy(() =>
+  import('@/pages/SystemMessage').then((m) => ({ default: m.SystemMessage })),
+)
+const Overlay = lazy(() =>
+  import('@/features/overlays/Overlay').then((m) => ({ default: m.Overlay })),
+)
+const AdminUsers = lazy(() =>
+  import('@/features/admin/Users').then((m) => ({ default: m.Users })),
+)
+const AdminChannels = lazy(() =>
+  import('@/features/admin/Channels').then((m) => ({ default: m.Channels })),
+)
+const AdminAudit = lazy(() =>
+  import('@/features/admin/Audit').then((m) => ({ default: m.Audit })),
+)
+const AdminMessageBot = lazy(() =>
+  import('@/features/admin/MessageBot').then((m) => ({ default: m.MessageBot })),
+)
+const AdminDrops = lazy(() =>
+  import('@/features/admin/Drops').then((m) => ({ default: m.Drops })),
+)
+const AdminTrolls = lazy(() =>
+  import('@/features/admin/Trolls').then((m) => ({ default: m.Trolls })),
+)
+const AdminBalance = lazy(() =>
+  import('@/features/admin/Balance').then((m) => ({ default: m.Balance })),
+)
+const AdminCheaters = lazy(() =>
+  import('@/features/admin/Cheaters').then((m) => ({ default: m.Cheaters })),
+)
 // Statistics pulls in Recharts (~heavy) — lazy-load so it stays out of the main bundle.
 const Statistics = lazy(() =>
   import('@/features/statistics/Statistics').then((m) => ({ default: m.Statistics })),

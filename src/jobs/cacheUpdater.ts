@@ -6,6 +6,7 @@ import { EventSource } from 'eventsource';
 import { sendInfoToDiscord } from '@/handlers/discordHandler';
 import logger from '@/util/logger';
 import { createSerialRunner, writeFileAtomic } from '@/util/atomicWrite';
+import { getSeasonBoard } from '@/util/leaderboardCache';
 import { updateRSHistory } from '@/util/rsPredictor';
 import { updatePeakRanks } from '@/jobs/peakUpdater';
 import { updateRankProgress } from '@/services/rankGoal.service';
@@ -244,7 +245,7 @@ async function refreshRegular(forceWrite: boolean): Promise<boolean> {
 
     // Only remember the hash once the write succeeded, so a failed write is retried.
     const cachePath = getCachePath('regular', currentRegularSeason);
-    await writeFileAtomic(cachePath, JSON.stringify(normalized, null, 2));
+    await writeFileAtomic(cachePath, JSON.stringify(normalized));
     lastBoardHash = hash;
     logger.info(`[CacheUpdater] Regular S${currentRegularSeason} cache updated from ${board.source} — ${normalized.length} entries.`);
 
@@ -344,7 +345,7 @@ export async function fetchAndWriteBannedPlayers(): Promise<void> {
       .filter(p => p.unbanTimestamp === null)
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
-    await writeFileAtomic(BANNED_CACHE_FILE, JSON.stringify(active, null, 2));
+    await writeFileAtomic(BANNED_CACHE_FILE, JSON.stringify(active));
     logger.info(`[CacheUpdater] Banned players cache updated — ${active.length} active bans.`);
   } catch (err) {
     logger.error('[CacheUpdater] Failed to fetch banned players:', err);
@@ -394,22 +395,12 @@ export function getNextCacheUpdateInfo(intervalMs = POLL_INTERVAL) {
 }
 
 // ── Helpers used by other modules ─────────────────────────────────────────────
-function getRegularCachePath(season: number) {
-  return path.resolve(__dirname, `../../cache/regular_s${season}.json`);
-}
-
-async function loadRegularSeasonData(season: number) {
-  const cachePath = getRegularCachePath(season);
-  const raw = await fs.readFile(cachePath, 'utf8');
-  return JSON.parse(raw);
-}
-
 export async function getRubyRankThreshold() {
   try {
     await loadSeasonFromMeta();
-    const data = await loadRegularSeasonData(currentRegularSeason);
+    const data = await getSeasonBoard(currentRegularSeason);
 
-    if (!data || data.length < 500) {
+    if (data.length < 500) {
       logger.error(`[CacheUpdater] S${currentRegularSeason} has fewer than 500 players.`);
       return undefined;
     }

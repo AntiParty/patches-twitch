@@ -7,6 +7,7 @@ import { Channel, StreamSession } from '../db';
 import logger from '../util/logger';
 import { requireUserAPI } from '@/middleware/auth.middleware';
 import { rateLimitRegenerate } from '@/middleware/security';
+import { findPlayerById } from '@/util/leaderboardSearch';
 import { getGoalSnapshot } from '@/services/rankGoal.service';
 
 const router = Router();
@@ -116,29 +117,6 @@ router.post('/api/overlay/:username/regenerate-token', async (req: any, res: any
     }
 });
 
-// Helper to find latest cache file (adapted from rank.ts)
-async function getLatestCacheFile(prefix: string): Promise<string | null> {
-    try {
-        const cacheDir = path.join(process.cwd(), 'cache');
-        if (!fs.existsSync(cacheDir)) return null;
-
-        const files = fs.readdirSync(cacheDir);
-        const matched = files
-            .filter(f => f.startsWith(prefix) && f.endsWith(".json"))
-            .map(f => {
-                const num = parseInt(f.match(/\d+/)?.[0] ?? "0", 10);
-                return { file: f, season: num };
-            })
-            .filter(x => x.season > 0)
-            .sort((a, b) => b.season - a.season); // newest first
-
-        return matched.length > 0 ? path.join(cacheDir, matched[0].file) : null;
-    } catch (err) {
-        logger.error(`[Overlay] Failed to list cache files for ${prefix}:`, err);
-        return null; // Return null on error
-    }
-}
-
 // Fetch overlay data using token (PUBLIC endpoint - rate limited recommended)
 router.get('/api/overlay/data/:token', async (req: any, res: any) => {
     try {
@@ -152,28 +130,15 @@ router.get('/api/overlay/data/:token', async (req: any, res: any) => {
 
         // Get the identifying name
         const finalsName = user.get('player_id') || user.get('username');
-        const searchName = finalsName.toLowerCase();
 
-        // 1. Fetch Regular Leaderboard Data
-        let stats: any = {};
-        try {
-            const regularFile = await getLatestCacheFile("regular_s");
-            if (regularFile) {
-                const raw = fs.readFileSync(regularFile, "utf8");
-                const data = JSON.parse(raw);
-                if (Array.isArray(data)) {
-                    const found = data.find((p: any) => p.name.toLowerCase() === searchName);
-                    if (found) {
-                        stats = found;
-                    }
-                }
-            }
-        } catch (err) {
-            logger.error(`[Overlay] Error reading regular leaderboard for ${finalsName}:`, err);
-        }
+        // Session state is read below, so the snapshot can skip its own copy.
+        const [snapshot, activeSession] = await Promise.all([
+            getGoalSnapshot(user.get('username'), finalsName, { sessionChange: false }),
+            StreamSession.findOne({ where: { channel: user.get('username') } }) as Promise<any>,
+        ]);
+        const stats: any = (snapshot.leaderboard && findPlayerById(snapshot.leaderboard, finalsName)) || {};
 
         // Goal progress + last game delta (shared with !goal)
-        const snapshot = await getGoalSnapshot(user.get('username'), finalsName);
         const progress = snapshot.progress;
         const goal = progress ? {
             label: progress.target.label,
@@ -192,8 +157,6 @@ router.get('/api/overlay/data/:token', async (req: any, res: any) => {
         let usingStreamSession = false;
 
         // Priority 1: Check for active StreamSession (matches !record command)
-        const activeSession: any = await StreamSession.findOne({ where: { channel: user.get('username') } });
-        
         if (activeSession) {
             startRS = activeSession.start_score;
             usingStreamSession = true;
